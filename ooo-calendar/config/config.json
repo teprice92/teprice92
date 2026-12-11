@@ -1,11 +1,11 @@
 {
   "_comment": "OOO Calendar configuration. Edit freely; changes take effect on the next page load. See README.md for every option.",
 
-  "app_title": "Out of Office",
+  "app_title": "Elsewhere",
   "org_name": "Our Team",
   "app_url": "",
   "email_domain": "",
-  "default_theme": "space",
+  "default_theme": "minimal",
   "week_start": 0,
   "weekend_days": ["sat", "sun"],
   "staffing_alert": 3,

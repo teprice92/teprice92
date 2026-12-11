@@ -34,11 +34,11 @@ MAX_NOTIFY = 50
 WEEKDAYS = {"mon": 0, "tue": 1, "wed": 2, "thu": 3, "fri": 4, "sat": 5, "sun": 6}
 
 DEFAULT_CONFIG = {
-    "app_title": "Out of Office",
+    "app_title": "Elsewhere",
     "org_name": "",
     "app_url": "",
     "email_domain": "",
-    "default_theme": "space",
+    "default_theme": "minimal",
     "week_start": 0,
     "weekend_days": ["sat", "sun"],
     "staffing_alert": 0,
@@ -467,7 +467,7 @@ def build_email(cfg: dict, event: str, req: dict, previous=None):
     color = t.get("color") or "#3b82f6"
     banner = {"created": "Time off scheduled", "updated": "Time off updated",
               "cancelled": "Time off cancelled"}[event]
-    rows = [("What", f"{e(t.get('emoji', ''))} {e(t['label'])}{e(tentative)}"),
+    rows = [("What", f"{e(t['label'])}{e(tentative)}"),
             ("When", e(rng)), ("Total", e(days_txt))]
     if req.get("coverage"):
         rows.append(("Backup", e(req["coverage"])))
@@ -491,7 +491,7 @@ def build_email(cfg: dict, event: str, req: dict, previous=None):
 <table role="presentation" cellspacing="0" cellpadding="0">{row_html}</table>
 {note_html}{link_html}
 </td></tr></table>
-<p style="color:#94a3b8;font-size:12px;margin:14px 0 0">Sent by {e(cfg.get('app_title') or 'OOO Calendar')} on behalf of {e(req['email'])}</p>
+<p style="color:#94a3b8;font-size:12px;margin:14px 0 0">Sent by {e(cfg.get('app_title') or 'Elsewhere')} on behalf of {e(req['email'])}</p>
 </td></tr></table></body></html>"""
     return subject, text, body_html
 
@@ -516,7 +516,7 @@ def ics_fold(line: str) -> str:
 
 def build_ics(cfg: dict, reqs: list, method: str = "PUBLISH", cancelled: bool = False) -> str:
     stamp = dt.datetime.now(dt.timezone.utc).strftime("%Y%m%dT%H%M%SZ")
-    title = cfg.get("app_title") or "Out of Office"
+    title = cfg.get("app_title") or "Elsewhere"
     lines = ["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//OOO Calendar//EN", "CALSCALE:GREGORIAN",
              f"METHOD:{method}", f"X-WR-CALNAME:{ics_escape(title)}"]
     for r in reqs:

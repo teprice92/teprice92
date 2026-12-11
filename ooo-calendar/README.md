@@ -1,12 +1,12 @@
-# Out of Office: team vacation / OOO calendar
+# Elsewhere. A team vacation / OOO calendar
 
-A modern, self-hosted time-off calendar for a team. It runs on a plain **Apache** server with **no internet access**. There are no CDNs, no npm builds and no pip installs; the backend uses only the Python standard library.
+*Elsewhere* (the name is just `app_title` in the config, so call it what you like) is a modern, self-hosted time-off calendar for a team. It runs on a plain **Apache** server with **no internet access**. There are no CDNs, no npm builds and no pip installs; the backend uses only the Python standard library.
 
-![Month view, Deep Space theme](docs/month-space.jpg)
+![Month view, Studio theme](docs/month-studio.jpg)
 
-| Team timeline (Beach) | Request form (Terminal) | Year heatmap (Laboratory) |
+| Team timeline (Midnight) | Request form (Beach) | Year heatmap (Headline) |
 |---|---|---|
-| ![](docs/team-beach.jpg) | ![](docs/request-terminal.jpg) | ![](docs/year-science.jpg) |
+| ![](docs/team-midnight.jpg) | ![](docs/request-beach.jpg) | ![](docs/year-headline.jpg) |
 
 ## Features
 
@@ -16,7 +16,7 @@ A modern, self-hosted time-off calendar for a team. It runs on a plain **Apache*
 - **Email notifications** through a single hook file where you plug in your own Python mailer (see below). Each message has an HTML body, a text body and an `.ics` attachment.
 - **Remembers who you notify:** the people you emailed last time are filled in for your next request. They're stored on the server per person and also in the browser.
 - **Search everything** with <kbd>Ctrl K</kbd> or <kbd>/</kbd>: people, notes, holidays, dates ("dec 2026", "2027-01-15") and commands ("theme beach", "week view").
-- **13 themes:** Deep Space, Launch Day (rockets), Laboratory (science), Beach Day, Terminal (coding), Synthwave, Aurora, Alpine, Deep Sea, Forest, Coffee Break, Paper and Midnight. Each has animated CSS/SVG art, and there's a switch to turn the animation off.
+- **14 themes:** Studio (the clean default), Midnight (dark), Headline (bold editorial), Deep Space, Launch Day (rockets), Lab (science), Beach, Terminal (coding), Synthwave, Aurora, Alpine, Deep Sea, Forest and Coffee. Each one changes the accent colour and the artwork on the "Today" card, and each person's choice is saved in their browser.
 - **Conflict hints:** the form tells you who else is out on those dates and warns when the number of people out reaches `staffing_alert`.
 - **Out-of-office auto-reply generator:** open a request and click *Auto-reply* to copy ready-made text for Outlook.
 - **Calendar feeds:** subscribe to the team (or just yourself) from Outlook via an `.ics` URL. You can also export to CSV or `.ics`, and print.
@@ -103,12 +103,12 @@ Changes apply on the next page load; no restart is needed.
 | `app_title`, `org_name` | Name in the header and in emails. |
 | `app_url` | Full URL of the calendar; emails include an "Open the team calendar" link when set. |
 | `email_domain` | e.g. `"corp.example.com"`. Lets people type just `jsmith` in the notify box. |
-| `default_theme` | Theme for first-time visitors (each person can change their own). IDs: `space rockets science beach coding synthwave aurora mountains ocean forest coffee minimal midnight`. |
+| `default_theme` | Theme for first-time visitors (each person can change their own). IDs: `minimal midnight editorial space rockets science beach coding synthwave aurora mountains ocean forest coffee`. |
 | `week_start` | `0` Sunday, `1` Monday. Users can override this in their profile. |
 | `weekend_days` | e.g. `["sat","sun"]` or `["fri","sat"]`. |
 | `staffing_alert` | Highlight days when this many people are out (`0` turns it off). |
 | `data_dir` | Where the SQLite DB lives (relative to the app folder, or absolute). You can also use the env var `OOO_DATA_DIR`. |
-| `types` | Kinds of time off: `id`, `label`, `emoji`, `color`. Add `"counts_as_time_off": false` for things like *Working remotely* so they're shown but not counted. |
+| `types` | Kinds of time off: `id`, `label`, `color` (`emoji` is accepted but no longer shown). Add `"counts_as_time_off": false` for things like *Working remotely* so they're shown but not counted. |
 | `notifications` | `enabled`, `always_notify` (e.g. a team distribution list), `cc_requester`, `subject_prefix`. |
 | `permissions` | See *Who can edit what* below. |
 

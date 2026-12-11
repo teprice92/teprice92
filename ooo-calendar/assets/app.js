@@ -72,19 +72,20 @@ const icon = (n, cls = '') => `<svg class="ic ${cls}" viewBox="0 0 24 24" fill="
 
 /* ------------------------------------------------------------------ themes */
 const THEMES = [
-  { id: 'space', name: 'Deep Space', emoji: '🪐', tag: 'Plot your orbit.' },
-  { id: 'rockets', name: 'Launch Day', emoji: '🚀', tag: 'Book your launch window.' },
-  { id: 'science', name: 'Laboratory', emoji: '🧪', tag: 'Rest is part of the experiment.' },
-  { id: 'beach', name: 'Beach Day', emoji: '🏖️', tag: "Sun's out, laptop closed." },
-  { id: 'coding', name: 'Terminal', emoji: '⌨️', tag: '$ git checkout vacation' },
-  { id: 'synthwave', name: 'Synthwave', emoji: '🌆', tag: 'Retro vibes, future plans.' },
-  { id: 'aurora', name: 'Aurora', emoji: '🌌', tag: 'Chase the northern lights.' },
-  { id: 'mountains', name: 'Alpine', emoji: '🏔️', tag: 'Every summit needs a rest day.' },
-  { id: 'ocean', name: 'Deep Sea', emoji: '🐋', tag: 'Dive into some downtime.' },
-  { id: 'forest', name: 'Forest', emoji: '🌲', tag: 'Go touch some grass.' },
-  { id: 'coffee', name: 'Coffee Break', emoji: '☕', tag: 'Take a proper break.' },
-  { id: 'minimal', name: 'Paper', emoji: '📄', tag: 'Clean and simple.' },
-  { id: 'midnight', name: 'Midnight', emoji: '🌙', tag: 'Quiet and focused.' },
+  { id: 'minimal', name: 'Studio' },
+  { id: 'midnight', name: 'Midnight' },
+  { id: 'editorial', name: 'Headline' },
+  { id: 'space', name: 'Deep Space' },
+  { id: 'rockets', name: 'Launch Day' },
+  { id: 'science', name: 'Lab' },
+  { id: 'beach', name: 'Beach' },
+  { id: 'coding', name: 'Terminal' },
+  { id: 'synthwave', name: 'Synthwave' },
+  { id: 'aurora', name: 'Aurora' },
+  { id: 'mountains', name: 'Alpine' },
+  { id: 'ocean', name: 'Deep Sea' },
+  { id: 'forest', name: 'Forest' },
+  { id: 'coffee', name: 'Coffee' },
 ];
 
 /* ------------------------------------------------------------------ state */
@@ -157,7 +158,8 @@ async function loadContacts() {
   $('#contactList').innerHTML = S.contacts.map(c => `<option value="${esc(c.name ? `${c.name} <${c.email}>` : c.email)}">`).join('');
 }
 
-const typeOf = id => S.types.get(id) || { id, label: id, emoji: '📌', color: '#64748b' };
+const typeOf = id => S.types.get(id) || { id, label: id, color: '#64748b' };
+const dot = t => `<i class="tdot" style="--c:${t.color}"></i>`;
 const counts = r => typeOf(r.type).counts_as_time_off !== false;
 const isMine = r => !!S.me?.email && (r.email.toLowerCase() === S.me.email.toLowerCase());
 const canEdit = r => S.cfg.anyone_can_edit || S.isAdmin || (S.me?.email && [r.email, r.created_by].some(e => (e || '').toLowerCase() === S.me.email.toLowerCase()));
@@ -221,8 +223,6 @@ const fmtDays = n => `${n % 1 ? n.toFixed(1) : n} working day${n === 1 ? '' : 's
 function applyTheme(id, save = true) {
   const t = THEMES.find(x => x.id === id) || THEMES[0];
   document.documentElement.dataset.theme = t.id;
-  $('#brandMark').textContent = t.emoji;
-  $('#appTagline').textContent = t.tag;
   if (save) LS.set('theme', t.id);
   $$('.theme-card').forEach(c => c.setAttribute('aria-checked', String(c.dataset.theme === t.id)));
 }
@@ -230,10 +230,9 @@ function openThemes() {
   const cur = document.documentElement.dataset.theme;
   $('#themeGrid').innerHTML = THEMES.map(t => `
     <button class="theme-card" data-theme="${t.id}" role="radio" aria-checked="${t.id === cur}">
-      <span class="tc-preview"><span class="tc-deco"></span><span class="tc-bar a"></span><span class="tc-bar b"></span><span class="tc-bar c"></span></span>
-      <span class="tc-name"><span>${t.emoji}</span>${esc(t.name)}</span>
+      <span class="tc-preview"><span class="tc-cover"></span><span class="tc-lines"><i></i><i></i><i></i></span></span>
+      <span class="tc-name">${esc(t.name)}</span>
     </button>`).join('');
-  $('#motionToggle').checked = document.documentElement.dataset.motion !== 'off';
   $('#themeDialog').showModal();
 }
 
@@ -297,6 +296,7 @@ async function render() {
   $('#rangeTitle').textContent = titleText();
   $$('#viewSwitch button').forEach(btn => btn.setAttribute('aria-selected', String(btn.dataset.view === S.view)));
   document.body.dataset.view = S.view;
+  $('#kicker').textContent = `${S.cfg.org_name || 'Team'} · ${VIEWS.find(v => v.id === S.view).label}`;
   history.replaceState(null, '', `#/${S.view}/${D.iso(S.cursor)}`);
   try {
     await ensureYears(a.getUTCFullYear() - (S.view === 'year' ? 0 : 0), b.getUTCFullYear());
@@ -313,7 +313,7 @@ async function render() {
 function renderView() {
   const el = $('#view');
   const hideHints = LS.get('hideHints', false);
-  $('#viewHint').innerHTML = hideHints ? '' : `${icon('sparkle')}<span>${HINTS[S.view]}</span><button class="link" id="hideHints">Got it</button>`;
+  $('#viewHint').innerHTML = hideHints ? '' : `<span>${HINTS[S.view]}</span><button class="link" id="hideHints">Got it</button>`;
   const chips = [];
   if (S.person) chips.push(`<button class="filter-chip" data-clear="person">${avatar(nameFor(S.person), S.person, 'xs')}Only ${esc(nameFor(S.person) || S.person)} ${icon('x')}</button>`);
   if (S.mine) chips.push(`<button class="filter-chip" data-clear="mine">Only my time off ${icon('x')}</button>`);
@@ -394,7 +394,7 @@ function renderMonth(el) {
       const t = typeOf(g.r.type);
       const cls = ['bar', g.r.start < from && 'cont-l', g.r.end > to && 'cont-r', g.r.tentative && 'tentative', isMine(g.r) && 'mine'].filter(Boolean).join(' ');
       html += `<button class="${cls}" data-req="${g.r.id}" style="grid-column:${g.s + 1}/${g.e + 2};grid-row:${g.lane + 1};--c:${t.color}" title="${esc(`${g.r.name}: ${t.label}, ${rangeText(g.r)}`)}">
-        ${avatar(g.r.name, g.r.email, 'xs')}<span class="nm">${esc(g.r.name)}</span><span class="emo">${t.emoji}</span>${halfBadge(g.r)}</button>`;
+        ${avatar(g.r.name, g.r.email, 'xs')}<span class="nm">${esc(g.r.name)}</span>${halfBadge(g.r)}</button>`;
     }
     hidden.forEach((n, i) => {
       if (n) html += `<button class="more" data-more="${D.iso(D.add(ws, i))}" style="grid-column:${i + 1};grid-row:${limit + 1}" title="${n} more">+${n}<span class="more-w"> more</span></button>`;
@@ -411,7 +411,7 @@ function renderWeek(el) {
   const from = D.iso(ws), to = D.iso(D.add(ws, 6));
   const all = between(from, to);
   const people = new Set(all.filter(counts).map(r => r.email.toLowerCase()));
-  let html = `<div class="week-sum">${people.size ? `<b>${people.size}</b> ${people.size === 1 ? 'person is' : 'people are'} out at some point this week` : 'Nobody is out this week. Full house! 🎉'}</div><div class="weekcols">`;
+  let html = `<div class="week-sum">${people.size ? `<b>${people.size}</b> ${people.size === 1 ? 'person is' : 'people are'} out at some point this week` : "Everyone's in this week."}</div><div class="weekcols">`;
   for (let i = 0; i < 7; i++) {
     const d = D.add(ws, i), iso = D.iso(d);
     const list = all.filter(r => r.start <= iso && r.end >= iso);
@@ -426,7 +426,7 @@ function renderWeek(el) {
           else if (iso === r.start && r.half_start) portion = 'From noon';
           else if (iso === r.end && r.half_end) portion = 'Until noon';
           return `<button class="card ${r.tentative ? 'tentative' : ''} ${isMine(r) ? 'mine' : ''}" data-req="${r.id}" style="--c:${t.color}">
-            <span class="card-top">${avatar(r.name, r.email)}<span class="who"><b>${esc(r.name)}</b><span>${t.emoji} ${esc(t.label)}</span></span></span>
+            <span class="card-top">${avatar(r.name, r.email)}<span class="who"><b>${esc(r.name)}</b><span>${dot(t)}${esc(t.label)}</span></span></span>
             <span class="card-meta">${len > 1 ? `<span>Day ${idx} of ${len}</span>` : ''}${portion ? `<span class="pill">${portion}</span>` : ''}${r.tentative ? '<span class="pill">Tentative</span>' : ''}</span>
             ${r.coverage ? `<span class="card-line">Backup: ${esc(r.coverage)}</span>` : ''}
             ${r.note ? `<span class="card-note">${esc(r.note)}</span>` : ''}
@@ -493,7 +493,7 @@ function renderTeam(el) {
     }
     for (const g of segs) {
       const t = typeOf(g.r.type);
-      html += `<button class="bar tbar ${g.r.tentative ? 'tentative' : ''} ${g.r.start < from ? 'cont-l' : ''} ${g.r.end > to ? 'cont-r' : ''}" data-req="${g.r.id}" style="grid-column:${g.s + 2}/${g.e + 3};grid-row:${g.lane + 1};--c:${t.color}" title="${esc(`${t.label}: ${rangeText(g.r)}`)}"><span class="emo">${t.emoji}</span><span class="nm">${esc(t.label)}</span>${halfBadge(g.r)}</button>`;
+      html += `<button class="bar tbar ${g.r.tentative ? 'tentative' : ''} ${g.r.start < from ? 'cont-l' : ''} ${g.r.end > to ? 'cont-r' : ''}" data-req="${g.r.id}" style="grid-column:${g.s + 2}/${g.e + 3};grid-row:${g.lane + 1};--c:${t.color}" title="${esc(`${t.label}: ${rangeText(g.r)}`)}"><span class="nm">${esc(t.label)}</span>${halfBadge(g.r)}</button>`;
     }
     html += `</div>`;
   }
@@ -560,7 +560,7 @@ function renderList(el) {
       <span class="ldate"><b>${s.getUTCDate()}${r.start !== r.end ? `–${e.getUTCMonth() !== s.getUTCMonth() ? esc(D.fmt(e, { month: 'short' })) + ' ' : ''}${e.getUTCDate()}` : ''}</b><span>${esc(D.fmt(s, { weekday: 'short' }))}${r.start !== r.end ? '–' + esc(D.fmt(e, { weekday: 'short' })) : ''}</span></span>
       ${avatar(r.name, r.email)}
       <span class="lmain"><b>${esc(r.name)}</b><span>${esc(rangeText(r))}${r.note ? ' · ' + esc(r.note) : ''}</span></span>
-      <span class="ltype">${t.emoji} ${esc(t.label)}${r.tentative ? ' · tentative' : ''}</span>
+      <span class="ltype">${dot(t)}${esc(t.label)}${r.tentative ? ' · tentative' : ''}</span>
       <span class="ldays">${counts(r) ? fmtDays(workdays(r)) : '—'}</span>
       <span class="lnotify" title="${esc(r.notify.join(', '))}">${r.notify.length ? icon('mail') + r.notify.length : ''}</span>
     </button>`;
@@ -574,17 +574,24 @@ function renderSidebar() {
   renderMini();
   const t = todayIso();
   const outNow = between(t, t, true).filter(r => counts(r) && !S.hidden.has(r.type));
-  $('#outToday').innerHTML = `<h3>Out today <span class="count">${outNow.length}</span></h3>` + (outNow.length
-    ? `<ul class="people">${outNow.map(r => { const ty = typeOf(r.type); return `<li><button data-req="${r.id}">${avatar(r.name, r.email)}<span><b>${esc(r.name)}</b><span>${ty.emoji} back ${esc(D.fmt(r.half_end && r.end === t ? t : nextWorkday(r.end), { weekday: 'short', month: 'short', day: 'numeric' }))}${r.half_end && r.end === t ? ' pm' : ''}</span></span></button></li>`; }).join('')}</ul>`
-    : `<p class="muted small">${isWorkday(t) ? 'Everyone is in today.' : `It's ${esc(dayInfo(t).holiday?.name || dayInfo(t).off?.name || 'the weekend')}. Enjoy!`}</p>`);
+  const backDay = r => (r.half_end && r.end === t ? t : nextWorkday(r.end));
+  const free = !isWorkday(t);
+  $('#outToday').innerHTML = `<div class="cover-art" aria-hidden="true"></div>
+    <div class="cover-body">
+      <span class="kicker">Today · ${esc(D.fmt(t, { weekday: 'short', month: 'short', day: 'numeric' }))}</span>
+      <div class="cover-num"><b>${outNow.length}</b><span>${outNow.length === 1 ? 'person out' : 'people out'}</span></div>
+      ${outNow.length
+        ? `<ul class="people">${outNow.slice(0, 5).map(r => `<li><button data-req="${r.id}">${avatar(r.name, r.email, 'sm')}<span><b>${esc(r.name)}</b><span>Back ${esc(D.fmt(backDay(r), { weekday: 'short', month: 'short', day: 'numeric' }))}${r.half_end && r.end === t ? ' pm' : ''}</span></span></button></li>`).join('')}</ul>${outNow.length > 5 ? `<p class="small">+${outNow.length - 5} more</p>` : ''}`
+        : `<p class="small">${free ? `${esc(dayInfo(t).holiday?.name || dayInfo(t).off?.name || 'Weekend')}. Enjoy it.` : 'Everyone is in today.'}</p>`}
+    </div>`;
 
   const soonEnd = D.iso(D.add(D.today(), 21));
   const soon = between(D.iso(D.add(D.today(), 1)), soonEnd, true).filter(r => r.start > t && !S.hidden.has(r.type)).slice(0, 6);
   const nextHol = Object.entries(S.days).filter(([iso, tags]) => iso > t && tags.some(x => x.kind !== 'offday')).sort()[0];
   $('#upcoming').innerHTML = `<h3>Coming up</h3>` + (soon.length
-    ? `<ul class="people">${soon.map(r => `<li><button data-req="${r.id}">${avatar(r.name, r.email)}<span><b>${esc(r.name)}</b><span>${typeOf(r.type).emoji} ${esc(rangeText(r, { month: 'short', day: 'numeric' }))}</span></span></button></li>`).join('')}</ul>`
+    ? `<ul class="people">${soon.map(r => `<li><button data-req="${r.id}">${avatar(r.name, r.email)}<span><b>${esc(r.name)}</b><span>${dot(typeOf(r.type))}${esc(rangeText(r, { month: 'short', day: 'numeric' }))}</span></span></button></li>`).join('')}</ul>`
     : '<p class="muted small">Nothing in the next 3 weeks.</p>')
-    + (nextHol ? `<div class="next-hol">${icon('sparkle')}<span>Next holiday: <b>${esc(nextHol[1].find(x => x.kind !== 'offday').name)}</b>, ${esc(D.fmt(nextHol[0], { weekday: 'short', month: 'short', day: 'numeric' }))} <span class="muted">(in ${D.diff(D.today(), D.parse(nextHol[0]))} days)</span></span></div>` : '');
+    + (nextHol ? `<div class="next-hol">${icon('calendar')}<span>Next holiday: <b>${esc(nextHol[1].find(x => x.kind !== 'offday').name)}</b>, ${esc(D.fmt(nextHol[0], { weekday: 'short', month: 'short', day: 'numeric' }))} <span class="muted">(in ${D.diff(D.today(), D.parse(nextHol[0]))} days)</span></span></div>` : '');
 
   const y = D.today().getUTCFullYear();
   if (S.me?.email) {
@@ -599,14 +606,14 @@ function renderSidebar() {
     const nextMine = [...S.reqs.values()].filter(r => isMine(r) && r.start > t).sort((p, q) => p.start.localeCompare(q.start))[0];
     $('#myStats').innerHTML = `<h3>Your ${y}</h3><div class="mystat"><b>${total % 1 ? total.toFixed(1) : total}</b><span>working days booked<br><span class="muted">${taken % 1 ? taken.toFixed(1) : taken} taken so far</span></span></div>
       ${Object.keys(byType).length ? `<div class="stack">${Object.entries(byType).map(([k, v]) => `<span style="--c:${typeOf(k).color};flex:${v}" title="${esc(typeOf(k).label)}: ${v}"></span>`).join('')}</div>` : ''}
-      ${nextMine ? `<button class="next-mine" data-req="${nextMine.id}">${typeOf(nextMine.type).emoji} Next up: <b>${esc(D.fmt(nextMine.start, { month: 'short', day: 'numeric' }))}</b> <span class="muted">in ${D.diff(D.today(), D.parse(nextMine.start))} days</span></button>` : `<button class="next-mine" data-new>${icon('plus')} Nothing booked yet. Plan something?</button>`}`;
+      ${nextMine ? `<button class="next-mine" data-req="${nextMine.id}">${dot(typeOf(nextMine.type))}Next up: <b>${esc(D.fmt(nextMine.start, { month: 'short', day: 'numeric' }))}</b> <span class="muted">in ${D.diff(D.today(), D.parse(nextMine.start))} days</span></button>` : `<button class="next-mine" data-new>${icon('plus')} Nothing booked yet. Plan something?</button>`}`;
   } else {
     $('#myStats').innerHTML = `<h3>Your time off</h3><button class="next-mine" id="setupProfile">${icon('user')} Tell us who you are to see your totals</button>`;
   }
 
   const types = S.cfg.types;
   $('#legend').innerHTML = `<h3>Types &amp; filters</h3>
-    <div class="type-filters">${types.map(ty => `<label class="tf" style="--c:${ty.color}"><input type="checkbox" data-type-toggle="${ty.id}" ${S.hidden.has(ty.id) ? '' : 'checked'}><span class="sw"></span>${ty.emoji} ${esc(ty.label)}</label>`).join('')}</div>
+    <div class="type-filters">${types.map(ty => `<label class="tf" style="--c:${ty.color}"><input type="checkbox" data-type-toggle="${ty.id}" ${S.hidden.has(ty.id) ? '' : 'checked'}><span class="sw"></span>${dot(ty)}${esc(ty.label)}</label>`).join('')}</div>
     <label class="toggle sm"><input type="checkbox" id="mineOnly" ${S.mine ? 'checked' : ''}><span class="track"></span><span>Only my time off</span></label>
     <h3 class="mt">Shading</h3>
     <div class="shade-legend">
@@ -658,7 +665,7 @@ function reqPopover(r, anchor) {
   const ed = canEdit(r);
   const others = between(r.start, r.end).filter(x => x.id !== r.id && counts(x) && x.email !== r.email);
   showPopover(`
-    <div class="pop-head" style="--c:${t.color}"><span class="pop-type">${t.emoji} ${esc(t.label)}${r.tentative ? ' · Tentative' : ''}</span><button class="icon-btn sm" data-pop-close aria-label="Close">${icon('x')}</button></div>
+    <div class="pop-head" style="--c:${t.color}"><span class="pop-type">${dot(t)}${esc(t.label)}${r.tentative ? ' · Tentative' : ''}</span><button class="icon-btn sm" data-pop-close aria-label="Close">${icon('x')}</button></div>
     <div class="pop-body">
       <div class="pop-who">${avatar(r.name, r.email, 'lg')}<div><b>${esc(r.name)}</b><a href="mailto:${esc(r.email)}">${esc(r.email)}</a></div></div>
       <div class="pop-when">${icon('calendar')}<div><b>${esc(rangeText(r))}</b><span>${counts(r) ? fmtDays(workdays(r)) + ' · ' : ''}back ${esc(D.fmt(r.half_end ? r.end : nextWorkday(r.end), { weekday: 'long', month: 'short', day: 'numeric' }))}${r.half_end ? ' afternoon' : ''}</span></div></div>
@@ -682,7 +689,7 @@ function dayPopover(iso, anchor) {
   showPopover(`
     <div class="pop-head"><span class="pop-type">${esc(D.fmt(iso, { weekday: 'long', month: 'long', day: 'numeric' }))}</span><button class="icon-btn sm" data-pop-close aria-label="Close">${icon('x')}</button></div>
     <div class="pop-body">${info.tags.length ? `<div class="tags">${dayTags(iso)}</div>` : ''}
-      <ul class="people">${list.map(r => `<li><button data-req="${r.id}">${avatar(r.name, r.email)}<span><b>${esc(r.name)}</b><span>${typeOf(r.type).emoji} ${esc(typeOf(r.type).label)}</span></span></button></li>`).join('')}</ul>
+      <ul class="people">${list.map(r => `<li><button data-req="${r.id}">${avatar(r.name, r.email)}<span><b>${esc(r.name)}</b><span>${dot(typeOf(r.type))}${esc(typeOf(r.type).label)}</span></span></button></li>`).join('')}</ul>
     </div>
     <div class="pop-actions"><button class="btn sm primary" data-new-on="${iso}">${icon('plus')} Add time off</button></div>`, anchor);
 }
@@ -715,7 +722,7 @@ async function copyText(text, label = 'Copied to clipboard') {
 function toast(msg, kind = 'info', action) {
   const el = document.createElement('div');
   el.className = `toast ${kind}`;
-  el.innerHTML = `${icon(kind === 'ok' ? 'check' : kind === 'warn' ? 'alert' : 'sparkle')}<span>${esc(msg)}</span>`;
+  el.innerHTML = `${kind === 'info' ? '' : icon(kind === 'ok' ? 'check' : 'alert')}<span>${esc(msg)}</span>`;
   if (action) {
     const b = document.createElement('button'); b.className = 'link'; b.textContent = action.label;
     b.onclick = () => { action.run(); el.remove(); }; el.appendChild(b);
@@ -741,7 +748,7 @@ async function openForm(pre = {}) {
   $('#drawerTitle').textContent = r ? `${r.name}'s time off` : 'Request time off';
   $('#saveLabel').textContent = r ? 'Save changes' : 'Save request';
   $('#deleteBtn').hidden = !r;
-  $('#typeGrid').innerHTML = S.cfg.types.map(ty => `<label class="type-card" style="--c:${ty.color}"><input type="radio" name="type" value="${esc(ty.id)}" ${ty.id === v.type ? 'checked' : ''}><span class="emo">${ty.emoji}</span><span class="tl">${esc(ty.label)}</span></label>`).join('');
+  $('#typeGrid').innerHTML = S.cfg.types.map(ty => `<label class="type-card" style="--c:${ty.color}"><input type="radio" name="type" value="${esc(ty.id)}" ${ty.id === v.type ? 'checked' : ''}><span class="swatch"></span><span class="tl">${esc(ty.label)}</span></label>`).join('');
   $('#fStart').value = v.start; $('#fEnd').value = v.end;
   $('#fName').value = v.name; $('#fEmail').value = v.email;
   $('#fCoverage').value = v.coverage; $('#fNote').value = v.note;
@@ -821,7 +828,7 @@ const updateSummary = debounce(async () => {
   const ty = typeOf(v.type);
   box.style.setProperty('--c', ty.color);
   box.innerHTML = `<div class="sum-main"><b>${n % 1 ? n.toFixed(1) : n}</b><span>${counts(v) ? `working day${n === 1 ? '' : 's'} off` : `working day${n === 1 ? '' : 's'} (not counted as time off)`}<small>${esc(rangeText(v))} · ${plural(len, 'calendar day')}</small></span></div>
-    ${skipped.hol.length || skipped.off || skipped.we ? `<div class="sum-free">${skipped.hol.map(h => `<span class="tag holiday">🎉 ${esc(h)}</span>`).join('')}${skipped.off ? `<span class="tag offday">${skipped.off} × ${esc(S.cfg.off_label)}</span>` : ''}${skipped.we ? `<span class="tag">${plural(skipped.we, 'weekend day')}</span>` : ''}<span class="muted">don't count</span></div>` : ''}
+    ${skipped.hol.length || skipped.off || skipped.we ? `<div class="sum-free">${skipped.hol.map(h => `<span class="tag holiday">${esc(h)}</span>`).join('')}${skipped.off ? `<span class="tag offday">${skipped.off} × ${esc(S.cfg.off_label)}</span>` : ''}${skipped.we ? `<span class="tag">${plural(skipped.we, 'weekend day')}</span>` : ''}<span class="muted">don't count</span></div>` : ''}
     ${names.length ? `<div class="sum-also">${icon('team')} Also out: ${names.slice(0, 6).map(esc).join(', ')}${names.length > 6 ? ` +${names.length - 6}` : ''}</div>` : ''}
     ${tight.length ? `<div class="sum-warn">${icon('alert')} ${alert}+ people would be out on ${tight.slice(0, 3).map(d => esc(D.fmt(d, { month: 'short', day: 'numeric' }))).join(', ')}${tight.length > 3 ? '…' : ''}. You can still book it, just a heads-up.</div>` : ''}`;
 }, 60);
@@ -858,7 +865,7 @@ function renderChips() {
   input.placeholder = F.notify.length ? 'Add another…' : 'Type a name or email, press Enter';
   const same = F.remembered.length && F.remembered.length === F.notify.length && F.remembered.every((e, i) => e === F.notify[i]);
   $('#notifyHint').innerHTML = same
-    ? `${icon('sparkle')} Remembered from last time · <button type="button" class="link" id="clearNotify">Clear</button>`
+    ? `${icon('check')} Remembered from last time · <button type="button" class="link" id="clearNotify">Clear</button>`
     : (F.notify.length ? `${F.notify.length} ${F.notify.length === 1 ? 'person' : 'people'}` : '');
 }
 function renderSuggest() {
@@ -943,7 +950,7 @@ async function doDelete() {
 let afterProfile = null;
 function openProfile(first = false, then = null) {
   afterProfile = then;
-  $('#profileTitle').textContent = first ? 'Welcome! Who are you?' : 'Your profile';
+  $('#profileTitle').textContent = first ? `Welcome to ${S.cfg?.app_title || 'Elsewhere'}` : 'Your profile';
   $('#profileLead').hidden = !first;
   $('#tips').hidden = !first;
   $('#pName').value = S.me?.name || '';
@@ -1035,7 +1042,7 @@ function paletteSearch(fromRemote = false) {
     { label: 'Edit my profile', sub: S.me?.email || '', icon: 'user', run: () => openProfile() },
     { label: 'Keyboard shortcuts', sub: '?', icon: 'keyboard', run: () => $('#helpDialog').showModal() },
     { label: S.mine ? 'Show everyone' : 'Show only my time off', sub: 'filter', icon: 'filter', run: () => { S.mine = !S.mine; LS.set('mineOnly', S.mine); renderView(); renderSidebar(); } },
-    ...THEMES.map(t => ({ label: `Theme: ${t.name}`, sub: t.emoji, icon: 'palette', run: () => applyTheme(t.id), kw: 'theme ' + t.id })),
+    ...THEMES.map(t => ({ label: `Theme: ${t.name}`, sub: 'theme', icon: 'palette', run: () => applyTheme(t.id), kw: 'theme ' + t.id })),
   ];
   const dq = q && parseDateQuery(q);
   if (dq) groups.push(['Jump to', [{ label: D.fmt(dq, { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' }), sub: 'open in month view', icon: 'calendar', run: () => { S.cursor = D.parse(dq); setView(S.view === 'year' || S.view === 'list' ? 'month' : S.view); } }]]);
@@ -1050,10 +1057,10 @@ function paletteSearch(fromRemote = false) {
       const t = typeOf(r.type);
       return match(`${r.name} ${r.email} ${t.label} ${r.note} ${r.coverage} ${r.start} ${r.end} ${D.fmt(r.start, { month: 'long', year: 'numeric' })} ${r.tentative ? 'tentative' : ''}`);
     }).sort((a, b) => Math.abs(D.diff(D.today(), D.parse(a.start))) - Math.abs(D.diff(D.today(), D.parse(b.start)))).slice(0, 8);
-    if (reqs.length) groups.push(['Time off', reqs.map(r => ({ label: `${r.name}: ${typeOf(r.type).label}`, sub: rangeText(r) + (r.note ? ` · ${r.note}` : ''), emoji: typeOf(r.type).emoji, color: typeOf(r.type).color, run: () => jumpTo(r) }))]);
+    if (reqs.length) groups.push(['Time off', reqs.map(r => ({ label: `${r.name}: ${typeOf(r.type).label}`, sub: rangeText(r) + (r.note ? ` · ${r.note}` : ''), typeColor: typeOf(r.type).color, run: () => jumpTo(r) }))]);
     const hols = Object.entries(S.days).flatMap(([iso, tags]) => tags.filter(t => t.kind !== 'offday' && match(`${t.name} ${iso}`)).map(t => [iso, t])).sort((a, b) => a[0].localeCompare(b[0]));
     const upcoming = hols.filter(h => h[0] >= todayIso()).slice(0, 4);
-    if (upcoming.length) groups.push(['Holidays', upcoming.map(([iso, t]) => ({ label: t.name, sub: D.fmt(iso, { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' }), emoji: '🎉', run: () => { S.cursor = D.parse(iso); setView('month'); } }))]);
+    if (upcoming.length) groups.push(['Holidays', upcoming.map(([iso, t]) => ({ label: t.name, sub: D.fmt(iso, { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' }), icon: 'calendar', run: () => { S.cursor = D.parse(iso); setView('month'); } }))]);
     const cm = cmds.filter(c => match(`${c.label} ${c.kw || ''}`));
     if (cm.length) groups.push(['Commands', cm.slice(0, 6)]);
   } else {
@@ -1063,7 +1070,7 @@ function paletteSearch(fromRemote = false) {
   if (!fromRemote) P.idx = 0;
   let i = 0;
   $('#paletteResults').innerHTML = groups.length ? groups.map(([title, items]) => `<div class="pgroup">${esc(title)}</div>` + items.map(it => {
-    const lead = it.av ? avatar(it.av[0], it.av[1], 'sm') : it.emoji ? `<span class="pemo" style="--c:${it.color || 'var(--accent)'}">${it.emoji}</span>` : `<span class="pemo">${icon(it.icon)}</span>`;
+    const lead = it.av ? avatar(it.av[0], it.av[1], 'sm') : it.typeColor ? `<span class="pemo"><i class="tdot lg" style="--c:${it.typeColor}"></i></span>` : `<span class="pemo">${icon(it.icon)}</span>`;
     return `<button class="pitem ${i === P.idx ? 'active' : ''}" data-pi="${i++}" role="option">${lead}<span class="pl"><b>${esc(it.label)}</b>${it.sub ? `<span>${esc(it.sub)}</span>` : ''}</span></button>`;
   }).join('')).join('') : `<div class="empty">${icon('search')}<p>No matches for “${esc(q)}”.</p></div>`;
   if (!fromRemote && q.length >= 2) remoteSearch(q);
@@ -1091,6 +1098,7 @@ function setView(v) { S.view = v; LS.set('lastView', v); render(); }
 
 /* ------------------------------------------------------------------ events */
 function bind() {
+  $('#brandLink').onclick = e => { e.preventDefault(); S.cursor = D.today(); render(); };
   $('#todayBtn').onclick = () => { S.cursor = D.today(); miniCursor = null; render(); };
   $('#prevBtn').onclick = () => step(-1);
   $('#nextBtn').onclick = () => step(1);
@@ -1102,7 +1110,6 @@ function bind() {
   $('#viewSwitch').onclick = e => { const b = e.target.closest('[data-view]'); if (b) setView(b.dataset.view); };
 
   $('#themeGrid').onclick = e => { const c = e.target.closest('.theme-card'); if (c) applyTheme(c.dataset.theme); };
-  $('#motionToggle').onchange = e => { document.documentElement.dataset.motion = e.target.checked ? 'on' : 'off'; LS.set('motion', e.target.checked); };
   $$('dialog').forEach(d => {
     d.addEventListener('click', e => { if (e.target === d || e.target.closest('[data-close]')) d.close(); });
   });
@@ -1303,14 +1310,14 @@ async function init() {
     return;
   }
   const cfg = S.cfg;
-  document.title = cfg.app_title || 'Out of Office';
-  $('#appTitle').textContent = cfg.app_title || 'Out of Office';
+  document.title = cfg.app_title || 'Elsewhere';
+  $('#appTitle').textContent = cfg.app_title || 'Elsewhere';
   if (cfg.org_name) $('#appTitle').title = cfg.org_name;
   S.types = new Map(cfg.types.map(t => [t.id, t]));
   S.weekStart = LS.get('weekStart', cfg.week_start || 0);
   const wmap = { sun: 0, mon: 1, tue: 2, wed: 3, thu: 4, fri: 5, sat: 6 };
   S.weekend = new Set((cfg.weekend_days || []).map(d => wmap[String(d).slice(0, 3).toLowerCase()]).filter(x => x != null));
-  if (!LS.get('theme', null)) applyTheme(cfg.default_theme || 'space', false);
+  if (!LS.get('theme', null)) applyTheme(cfg.default_theme || 'minimal', false);
   if (S.identitySource === 'server' && S.identity && (!S.me || S.me.email !== S.identity)) {
     S.me = { name: S.me?.name || '', email: S.identity }; LS.set('me', S.me);
   }
