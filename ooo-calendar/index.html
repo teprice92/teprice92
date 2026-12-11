@@ -1,0 +1,214 @@
+<!doctype html>
+<html lang="en" data-theme="space">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Out of Office</title>
+  <link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="assets/app.css">
+  <link rel="stylesheet" href="assets/themes.css">
+  <script>
+    // Where the backend lives (relative to this page). Change if you move api/.
+    window.OOO_API = 'api/ooo.cgi';
+    // Apply the saved theme before first paint so there is no flash.
+    try {
+      var t = JSON.parse(localStorage.getItem('ooo.theme'));
+      if (t) document.documentElement.dataset.theme = t;
+      if (JSON.parse(localStorage.getItem('ooo.motion')) === false) document.documentElement.dataset.motion = 'off';
+    } catch (e) {}
+  </script>
+</head>
+<body>
+  <div class="backdrop" aria-hidden="true"><i class="b1"></i><i class="b2"></i><i class="b3"></i><i class="b4"></i><i class="b5"></i></div>
+
+  <header class="topbar">
+    <div class="brand">
+      <button class="icon-btn only-narrow" id="sidebarToggle" aria-label="Show sidebar"></button>
+      <span class="brand-mark" id="brandMark" aria-hidden="true">🪐</span>
+      <div class="brand-text">
+        <strong id="appTitle">Out of Office</strong>
+        <span id="appTagline">Plot your orbit.</span>
+      </div>
+    </div>
+
+    <nav class="nav" aria-label="Date navigation">
+      <button class="btn ghost" id="todayBtn" title="Jump to today (T)">Today</button>
+      <div class="stepper">
+        <button class="icon-btn" id="prevBtn" aria-label="Previous (←)"></button>
+        <button class="icon-btn" id="nextBtn" aria-label="Next (→)"></button>
+      </div>
+      <h1 class="range-title" id="rangeTitle" aria-live="polite"></h1>
+    </nav>
+
+    <div class="actions">
+      <div class="segmented" id="viewSwitch" role="tablist" aria-label="Calendar view"></div>
+      <button class="search-trigger" id="searchBtn" aria-label="Search (Ctrl+K)">
+        <span class="ic-slot" data-icon="search"></span><span class="search-label">Search people, dates…</span><kbd>Ctrl K</kbd>
+      </button>
+      <button class="icon-btn" id="themeBtn" aria-label="Change theme" title="Theme"></button>
+      <button class="avatar-btn" id="profileBtn" aria-label="Your profile" title="Your profile"></button>
+      <button class="btn primary" id="newBtn" title="New request (N)"><span class="ic-slot" data-icon="plus"></span><span>Request time off</span></button>
+    </div>
+  </header>
+
+  <div class="app">
+    <aside class="sidebar glass" id="sidebar" aria-label="Overview">
+      <section class="mini" id="miniCal"></section>
+      <section class="panel" id="outToday"></section>
+      <section class="panel" id="upcoming"></section>
+      <section class="panel" id="myStats"></section>
+      <section class="panel" id="legend"></section>
+    </aside>
+
+    <main class="main glass" id="main">
+      <div class="view-hint" id="viewHint"></div>
+      <div class="view" id="view" tabindex="-1"></div>
+    </main>
+  </div>
+
+  <!-- Request editor -->
+  <div class="scrim" id="drawerScrim" hidden></div>
+  <aside class="drawer" id="drawer" role="dialog" aria-modal="true" aria-labelledby="drawerTitle" hidden>
+    <form id="reqForm" novalidate autocomplete="off">
+      <header class="drawer-head">
+        <div>
+          <span class="eyebrow" id="drawerEyebrow">New request</span>
+          <h2 id="drawerTitle">Request time off</h2>
+        </div>
+        <button type="button" class="icon-btn" data-close-drawer aria-label="Close"></button>
+      </header>
+
+      <div class="drawer-body">
+        <fieldset class="field">
+          <legend>What kind of time off?</legend>
+          <div class="type-grid" id="typeGrid"></div>
+        </fieldset>
+
+        <div class="field">
+          <div class="label-row"><label for="fStart">When?</label><div class="quick" id="quickDates"></div></div>
+          <div class="date-pair">
+            <label class="date-box"><span>First day</span><input type="date" id="fStart" required></label>
+            <span class="arrow" aria-hidden="true">→</span>
+            <label class="date-box"><span>Last day</span><input type="date" id="fEnd" required></label>
+          </div>
+          <div class="half-row" id="halfRow"></div>
+          <div class="summary" id="fSummary" aria-live="polite"></div>
+        </div>
+
+        <div class="field two">
+          <label>Your name<input id="fName" required maxlength="120" placeholder="Jordan Rivers"></label>
+          <label>Your email<input id="fEmail" type="email" required placeholder="jordan@company.com"></label>
+        </div>
+
+        <div class="field">
+          <div class="label-row">
+            <label for="notifyInput">Who should know?</label>
+            <span class="hint" id="notifyHint"></span>
+          </div>
+          <div class="chips" id="notifyBox">
+            <input id="notifyInput" placeholder="Type a name or email, press Enter" aria-describedby="notifyHint">
+          </div>
+          <div class="suggest" id="notifySuggest" role="listbox" hidden></div>
+          <label class="check"><input type="checkbox" id="fSendEmail" checked> <span>Email the people above (and me) about this</span></label>
+          <div class="always" id="alwaysNotify"></div>
+        </div>
+
+        <div class="field">
+          <label for="fCoverage">Backup contact <span class="opt">optional</span></label>
+          <input id="fCoverage" maxlength="200" placeholder="Who covers for you while you're out?" list="contactList">
+          <datalist id="contactList"></datalist>
+        </div>
+
+        <div class="field">
+          <label for="fNote">Note <span class="opt">optional</span></label>
+          <textarea id="fNote" rows="3" maxlength="2000" placeholder="Anything the team should know, e.g. no laptop, reachable by phone"></textarea>
+        </div>
+
+        <label class="toggle"><input type="checkbox" id="fTentative"><span class="track"></span><span>Tentative (plans not final yet)</span></label>
+      </div>
+
+      <footer class="drawer-foot">
+        <button type="button" class="btn danger ghost" id="deleteBtn" hidden><span class="ic-slot" data-icon="trash"></span>Cancel this time off</button>
+        <span class="spacer"></span>
+        <button type="button" class="btn ghost" data-close-drawer>Close</button>
+        <button type="submit" class="btn primary" id="saveBtn"><span class="ic-slot" data-icon="check"></span><span id="saveLabel">Save request</span></button>
+      </footer>
+    </form>
+  </aside>
+
+  <div class="popover glass-strong" id="popover" role="dialog" hidden></div>
+
+  <!-- Command palette / search -->
+  <div class="palette-wrap" id="palette" hidden>
+    <div class="palette glass-strong" role="dialog" aria-modal="true" aria-label="Search">
+      <div class="palette-input"><span class="ic-slot" data-icon="search"></span><input id="paletteInput" placeholder="Search people, notes, holidays, dates (2026-12) or commands…" autocomplete="off"><kbd>Esc</kbd></div>
+      <div class="palette-results" id="paletteResults" role="listbox"></div>
+      <div class="palette-foot"><span><kbd>↑</kbd><kbd>↓</kbd> move</span><span><kbd>Enter</kbd> open</span><span>Try "vacation", a name, "dec 2026" or "theme beach"</span></div>
+    </div>
+  </div>
+
+  <dialog class="modal" id="themeDialog" aria-labelledby="themeTitle">
+    <header><h2 id="themeTitle">Pick a theme</h2><button class="icon-btn" data-close aria-label="Close"></button></header>
+    <div class="theme-grid" id="themeGrid"></div>
+    <footer><label class="toggle"><input type="checkbox" id="motionToggle"><span class="track"></span><span>Background animations</span></label><span class="spacer"></span><button class="btn primary" data-close>Done</button></footer>
+  </dialog>
+
+  <dialog class="modal" id="profileDialog" aria-labelledby="profileTitle">
+    <form method="dialog" id="profileForm">
+      <header><h2 id="profileTitle">Welcome! Who are you?</h2></header>
+      <p class="lead" id="profileLead">We'll remember you on this browser, so your requests and the people you notify are filled in for you next time.</p>
+      <div class="field two">
+        <label>Name<input id="pName" required placeholder="Jordan Rivers"></label>
+        <label>Email<input id="pEmail" type="email" required placeholder="jordan@company.com"></label>
+      </div>
+      <div class="field two">
+        <label>Week starts on
+          <select id="pWeekStart"><option value="0">Sunday</option><option value="1">Monday</option><option value="6">Saturday</option></select>
+        </label>
+        <label>Open in view
+          <select id="pDefaultView"><option value="month">Month</option><option value="week">Week</option><option value="team">Team</option><option value="year">Year</option><option value="list">List</option></select>
+        </label>
+      </div>
+      <div class="tips" id="tips">
+        <div><b>Click or drag</b> across days in the calendar to request time off.</div>
+        <div><b>Ctrl K</b> searches people, dates, holidays and commands.</div>
+        <div><b>Shaded days</b> are weekends, holidays and off Fridays. They don't count against you.</div>
+      </div>
+      <footer><span class="spacer"></span><button class="btn ghost" value="cancel" id="profileCancel" formnovalidate>Later</button><button class="btn primary" value="ok" id="profileSave">Save</button></footer>
+    </form>
+  </dialog>
+
+  <dialog class="modal" id="confirmDialog">
+    <header><h2 id="confirmTitle">Cancel this time off?</h2></header>
+    <p class="lead" id="confirmText"></p>
+    <label class="check"><input type="checkbox" id="confirmNotify" checked> <span>Let everyone who was notified know</span></label>
+    <footer><span class="spacer"></span><button class="btn ghost" data-close>Keep it</button><button class="btn danger" id="confirmOk">Yes, cancel it</button></footer>
+  </dialog>
+
+  <dialog class="modal" id="shareDialog" aria-labelledby="shareTitle">
+    <header><h2 id="shareTitle">Subscribe &amp; export</h2><button class="icon-btn" data-close aria-label="Close"></button></header>
+    <div id="shareBody"></div>
+  </dialog>
+
+  <dialog class="modal" id="helpDialog" aria-labelledby="helpTitle">
+    <header><h2 id="helpTitle">Shortcuts &amp; tips</h2><button class="icon-btn" data-close aria-label="Close"></button></header>
+    <div class="help-grid">
+      <div><kbd>N</kbd> New request</div><div><kbd>T</kbd> Today</div>
+      <div><kbd>←</kbd> <kbd>→</kbd> Previous / next</div><div><kbd>Ctrl K</kbd> or <kbd>/</kbd> Search</div>
+      <div><kbd>1</kbd> Month</div><div><kbd>2</kbd> Week</div>
+      <div><kbd>3</kbd> Team timeline</div><div><kbd>4</kbd> Year</div>
+      <div><kbd>5</kbd> List</div><div><kbd>?</kbd> This help</div>
+      <div><kbd>Ctrl Enter</kbd> Save the form</div><div><kbd>Esc</kbd> Close anything</div>
+    </div>
+    <ul class="help-tips">
+      <li>Drag across days in Month or Team view to pick a range, then fill in the details.</li>
+      <li>The people you notify are remembered for next time.</li>
+      <li>Open a request to copy a ready-made out-of-office auto-reply.</li>
+      <li>Subscribe to the team feed in Outlook or another calendar app from <b>Subscribe &amp; export</b>.</li>
+    </ul>
+  </dialog>
+
+  <div class="toasts" id="toasts" aria-live="polite"></div>
+  <script src="assets/app.js"></script>
+</body>
+</html>

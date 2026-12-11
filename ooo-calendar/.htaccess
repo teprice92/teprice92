@@ -1,0 +1,22 @@
+# OOO Calendar - Apache settings for the app folder.
+Options -Indexes
+DirectoryIndex index.html
+
+# data/, config/ and tests/ each carry their own "Require all denied" .htaccess.
+<FilesMatch "\.(sqlite3|sqlite3-wal|sqlite3-shm|log|md)$">
+    Require all denied
+</FilesMatch>
+
+<IfModule mod_headers.c>
+    Header set X-Content-Type-Options "nosniff"
+    Header set Referrer-Policy "same-origin"
+    <FilesMatch "\.(css|js|svg)$">
+        Header set Cache-Control "max-age=3600, must-revalidate"
+    </FilesMatch>
+</IfModule>
+
+<IfModule mod_mime.c>
+    AddType text/javascript .js
+    AddType image/svg+xml .svg
+    AddCharset utf-8 .js .css .html .svg
+</IfModule>

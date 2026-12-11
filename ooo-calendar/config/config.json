@@ -1,0 +1,66 @@
+{
+  "_comment": "OOO Calendar configuration. Edit freely; changes take effect on the next page load. See README.md for every option.",
+
+  "app_title": "Out of Office",
+  "org_name": "Our Team",
+  "app_url": "",
+  "email_domain": "",
+  "default_theme": "space",
+  "week_start": 0,
+  "weekend_days": ["sat", "sun"],
+  "staffing_alert": 3,
+  "data_dir": "data",
+
+  "permissions": {
+    "anyone_can_edit": false,
+    "admins": [],
+    "trust_remote_user": true,
+    "remote_user_domain": ""
+  },
+
+  "notifications": {
+    "enabled": true,
+    "always_notify": [],
+    "cc_requester": true,
+    "subject_prefix": "[OOO]"
+  },
+
+  "types": [
+    { "id": "vacation",   "label": "Vacation",          "emoji": "🌴", "color": "#3b82f6" },
+    { "id": "sick",       "label": "Sick",              "emoji": "🤒", "color": "#ef4444" },
+    { "id": "personal",   "label": "Personal",          "emoji": "🏡", "color": "#a855f7" },
+    { "id": "travel",     "label": "Travel / Conference","emoji": "✈️", "color": "#f59e0b" },
+    { "id": "training",   "label": "Training",          "emoji": "🎓", "color": "#14b8a6" },
+    { "id": "remote",     "label": "Working remotely",  "emoji": "💻", "color": "#64748b", "counts_as_time_off": false },
+    { "id": "parental",   "label": "Parental leave",    "emoji": "👶", "color": "#ec4899" },
+    { "id": "other",      "label": "Other",             "emoji": "📌", "color": "#84cc16" }
+  ],
+
+  "off_fridays": {
+    "enabled": true,
+    "label": "Off Friday",
+    "mode": "biweekly",
+    "anchor": "2026-01-09",
+    "nth": [2, 4],
+    "dates": [],
+    "exclude": [],
+    "skip_if_holiday": true
+  },
+
+  "holidays": [
+    { "name": "New Year's Day",            "rule": "fixed",       "month": 1,  "day": 1,  "observed": true },
+    { "name": "Martin Luther King Jr. Day", "rule": "nth_weekday", "month": 1,  "weekday": "mon", "n": 3 },
+    { "name": "Presidents' Day",           "rule": "nth_weekday", "month": 2,  "weekday": "mon", "n": 3 },
+    { "name": "Memorial Day",              "rule": "nth_weekday", "month": 5,  "weekday": "mon", "n": -1 },
+    { "name": "Juneteenth",                "rule": "fixed",       "month": 6,  "day": 19, "observed": true },
+    { "name": "Independence Day",          "rule": "fixed",       "month": 7,  "day": 4,  "observed": true },
+    { "name": "Labor Day",                 "rule": "nth_weekday", "month": 9,  "weekday": "mon", "n": 1 },
+    { "name": "Columbus Day",              "rule": "nth_weekday", "month": 10, "weekday": "mon", "n": 2 },
+    { "name": "Veterans Day",              "rule": "fixed",       "month": 11, "day": 11, "observed": true },
+    { "name": "Thanksgiving",              "rule": "nth_weekday", "month": 11, "weekday": "thu", "n": 4 },
+    { "name": "Day after Thanksgiving",    "rule": "nth_weekday", "month": 11, "weekday": "thu", "n": 4, "offset_days": 1 },
+    { "name": "Christmas Day",             "rule": "fixed",       "month": 12, "day": 25, "observed": true }
+  ],
+
+  "closures": []
+}

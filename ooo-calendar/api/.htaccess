@@ -1,0 +1,10 @@
+# Run the API as CGI. Requires: AllowOverride Options FileInfo AuthConfig (or All),
+# and mod_cgi / mod_cgid enabled (a2enmod cgi).
+Options +ExecCGI -Indexes
+AddHandler cgi-script .cgi
+DirectoryIndex ooo.cgi
+
+# Never serve the Python sources directly.
+<FilesMatch "\.(py|pyc)$">
+    Require all denied
+</FilesMatch>
