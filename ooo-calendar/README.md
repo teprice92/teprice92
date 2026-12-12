@@ -7,6 +7,8 @@
 | Team timeline (Midnight) | Request form (Beach) | Year heatmap (Headline) |
 |---|---|---|
 | ![](docs/team-midnight.jpg) | ![](docs/request-beach.jpg) | ![](docs/year-headline.jpg) |
+| **Reports** | **Admin** | **TV mode (Deep Space)** |
+| ![](docs/reports-studio.jpg) | ![](docs/admin-studio.jpg) | ![](docs/tv-space.jpg) |
 
 ## Features
 
@@ -20,6 +22,14 @@
 - **Conflict hints:** the form tells you who else is out on those dates and warns when the number of people out reaches `staffing_alert`.
 - **Out-of-office auto-reply generator:** open a request and click *Auto-reply* to copy ready-made text for Outlook.
 - **Calendar feeds:** subscribe to the team (or just yourself) from Outlook via an `.ics` URL. You can also export to CSV or `.ics`, and print.
+- **Repeating entries:** every week, 2 weeks or 4 weeks until a date (e.g. "remote every Friday"). One email covers the whole series, and you can cancel one occurrence or it and all later ones.
+- **Hand-off notes:** what's in flight and who to ask. They go in the email, in the `.ics` description, and in the day-before reminder.
+- **Blackout dates** (release freezes, quarter end) shown hatched on the calendar. `warn` shows a warning in the form; `block` refuses the booking unless an admin makes it. Sick leave is exempt by default.
+- **Undo and change log:** cancelling shows an *Undo* button; every request has a *History* button; admins see the full log on the admin page and can restore anything that was cancelled.
+- **Reports** (<kbd>R</kbd>): days off per month, per person and per type for any range, with a table view and CSV export, plus a "Due for a break" list of people with no time off in 6 months and nothing booked.
+- **TV mode** (<kbd>D</kbd> or `#/tv`): a full-screen "who's out today" board for a wall screen. It updates itself and rolls over at midnight.
+- **Admin page:** edit holidays (with a live preview), off Fridays, closures, blackouts, team name, staffing alert and the scheduled emails in the browser; browse the change log; restore cancelled requests; make and download backups.
+- **Scheduled emails:** a day-before reminder to the person going out (with an auto-reply to paste and their hand-off notes) and an optional Monday "who's out this week" digest. Plus a nightly database backup.
 - Keyboard shortcuts (press <kbd>?</kbd>), mobile layout, WCAG AA contrast (checked with axe-core), and `prefers-reduced-motion` support.
 
 ## Folder layout
@@ -32,9 +42,10 @@ ooo-calendar/
 │   ├── ooo.cgi           Apache CGI entry point  (must be executable)
 │   ├── ooo_core.py       all backend logic (stdlib only)
 │   ├── notify_hook.py    ★ plug your email module in here
+│   ├── scheduled.py      daily job: reminders, weekly digest, backups (run from cron)
 │   └── wsgi.py           optional mod_wsgi entry point
 ├── config/config.json    ★ holidays, off Fridays, types, permissions…
-├── data/                 SQLite database + notifications.log (created automatically)
+├── data/                 SQLite database, backups/, notifications.log (created automatically)
 ├── dev_server.py         local preview server
 └── tests/                python3 -m unittest discover tests
 ```
@@ -111,6 +122,12 @@ Changes apply on the next page load; no restart is needed.
 | `types` | Kinds of time off: `id`, `label`, `color` (`emoji` is accepted but no longer shown). Add `"counts_as_time_off": false` for things like *Working remotely* so they're shown but not counted. |
 | `notifications` | `enabled`, `always_notify` (e.g. a team distribution list), `cc_requester`, `subject_prefix`. |
 | `permissions` | See *Who can edit what* below. |
+| `blackouts` | Periods when time off is discouraged or blocked. See *Blackout dates* below. |
+| `digest` | Weekly "who's out" email: `enabled`, `weekday` (`"mon"`), `recipients` (falls back to `notifications.always_notify`), `include_next_week`. |
+| `reminders` | `enabled`: email people the working day before their time off starts. |
+| `backups` | `enabled`, `keep` (how many daily copies to keep, default 30), `dir` (default `data/backups`). |
+
+Admins can also change `org_name`, `staffing_alert`, `holidays`, `off_fridays`, `closures`, `blackouts`, `digest` and `reminders` on the **admin page**. Those changes are stored in the database and win over `config.json`; each section has a *Reset to config.json* button. Everything else is file-only.
 
 ### Holidays
 
@@ -152,6 +169,18 @@ Rules are calculated for every year automatically, so there's nothing to update 
 
 (JSON doesn't allow comments; they're shown here only to explain each key.)
 
+### Blackout dates
+
+```json
+"blackouts": [
+  { "name": "Release freeze", "start": "2027-03-01", "end": "2027-03-12", "mode": "block" },
+  { "name": "Quarter end",    "start": "2027-03-29", "end": "2027-03-31", "mode": "warn",
+    "exempt_types": ["sick", "parental"] }
+]
+```
+
+`mode` is `warn` (default) or `block`. `exempt_types` defaults to `["sick"]`. Types with `"counts_as_time_off": false` are never affected. Admins can always book through a block.
+
 ## Who can edit what
 
 The app needs to know who the user is:
@@ -169,6 +198,15 @@ The app needs to know who the user is:
 - **Without authentication**, people enter their name and email the first time. This is an honour system: it stops accidents, not someone determined to edit another person's entry. That's usually fine on a closed network.
 
 `permissions.admins` lists emails that can edit anyone's requests. `anyone_can_edit: true` turns the checks off entirely.
+
+### The admin page
+
+The admin page (settings, change log, restore, backups) needs more than being listed in `admins`, because without Apache login anyone can type an admin's email:
+
+- **With Apache login (`REMOTE_USER`)**, admins get in directly.
+- **Without it**, set `permissions.admin_key` to a long random string in `config.json`. Admins are asked for it once and their browser remembers it. If no key is set, the admin page stays locked. The key is never sent to the browser by the server.
+
+Set `permissions.reports_admin_only: true` to limit the Reports page to admins too (by default everyone can see it).
 
 ## Apache without .htaccess
 
@@ -204,9 +242,35 @@ python3 dev_server.py          # → http://localhost:8080
 python3 -m unittest discover tests
 ```
 
+## Scheduled emails and backups
+
+Reminders, the weekly digest and the nightly backup are run by one script. Schedule it once a day, early in the morning, as the same user Apache runs as (so it can write to `data/`):
+
+```cron
+# /etc/cron.d/ooo-calendar
+15 6 * * *  www-data  /usr/bin/python3 /var/www/html/ooo/api/scheduled.py daily >> /var/www/html/ooo/data/scheduled.log 2>&1
+```
+
+On Windows, create a daily Task Scheduler task that runs `python.exe C:\path\to\ooo\api\scheduled.py daily`.
+
+`daily` sends due reminders, makes the day's backup (once), and sends the digest if today is `digest.weekday` and it's turned on. Each part only runs once per day, so running it twice is harmless. Other commands:
+
+```bash
+python3 api/scheduled.py daily --dry-run              # print what would be sent; send nothing
+python3 api/scheduled.py digest --to you@corp.com     # send this week's digest to just you now
+python3 api/scheduled.py reminders --date 2027-03-05  # pretend it's another day
+python3 api/scheduled.py backup                       # make a backup now
+```
+
+If `OOO_CONFIG` or `OOO_DATA_DIR` are set for Apache, set them for the scheduled task too.
+
 ## Backups
 
-Everything lives in `data/ooo.sqlite3` (requests and each person's remembered recipients). Copy that file to back it up. Cancelled requests are kept with a `deleted` flag for auditing.
+Everything lives in `data/ooo.sqlite3`: requests, remembered recipients, the change log and admin-page settings. The daily job writes a safe copy (SQLite's online backup, so it's fine while people are using the app) to `data/backups/ooo-YYYY-MM-DD.sqlite3` and keeps the last 30. Admins can also make and download a copy from the admin page.
+
+To restore: stop Apache (or just make sure nobody's saving), copy the backup over `data/ooo.sqlite3`, and delete `ooo.sqlite3-wal` and `ooo.sqlite3-shm` if they exist. Cancelled requests are never deleted from the database, so a single cancelled entry can be brought back from the admin page without a restore.
+
+Keep a copy somewhere other than the web server too: point `backups.dir` at a network share, or copy `data/backups/` off the box.
 
 ## Customising
 

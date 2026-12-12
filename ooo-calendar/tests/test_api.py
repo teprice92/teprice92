@@ -212,3 +212,269 @@ class CgiTests(Base):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class NewFeatureBase(Base):
+    def patch_cfg(self, **over):
+        with open(self.cfg_path, encoding="utf-8") as fh:
+            cfg = json.load(fh)
+        for k, v in over.items():
+            if k == "permissions":
+                cfg["permissions"].update(v)
+            else:
+                cfg[k] = v
+        with open(self.cfg_path, "w", encoding="utf-8") as fh:
+            json.dump(cfg, fh)
+        ooo_core._cfg_cache.clear()
+
+    def capture(self):
+        import notify_hook
+        sent = []
+        orig = notify_hook.send_notification
+        notify_hook.send_notification = lambda **kw: sent.append(kw)
+        self.addCleanup(setattr, notify_hook, "send_notification", orig)
+        return sent
+
+
+class BlackoutTests(NewFeatureBase):
+    def setUp(self):
+        super().setUp()
+        self.patch_cfg(blackouts=[
+            {"name": "Freeze", "start": "2027-03-01", "end": "2027-03-05", "mode": "block"},
+            {"name": "Quarter end", "start": "2027-03-29", "end": "2027-03-31", "mode": "warn"}])
+
+    def test_block_rejects_and_admin_overrides(self):
+        s, d = self.make(start="2027-03-04", end="2027-03-08")
+        self.assertEqual(s, 400)
+        self.assertIn("Freeze", d["error"])
+        s, _ = self.make(user="boss@example.com", start="2027-03-04", end="2027-03-08")
+        self.assertEqual(s, 201)
+
+    def test_exempt_and_warn(self):
+        self.assertEqual(self.make(type="sick", start="2027-03-02", end="2027-03-02")[0], 201)
+        self.assertEqual(self.make(start="2027-03-30", end="2027-03-30")[0], 201)
+
+    def test_update_into_block_rejected(self):
+        s, d = self.make(start="2027-02-15", end="2027-02-16")
+        rid = d["request"]["id"]
+        body = {**d["request"], "start": "2027-03-03", "end": "2027-03-03"}
+        s, d = self.call("update", "POST", body, user="ann@example.com")
+        self.assertEqual(s, 400)
+
+    def test_calendar_tags(self):
+        s, d = self.call("calendar", user="ann@example.com", start="2027-03-01", end="2027-03-31")
+        self.assertEqual(s, 200)
+        tags = [t for t in d["days"].get("2027-03-02", []) if t["kind"] == "blackout"]
+        self.assertEqual(tags[0]["mode"], "block")
+
+
+class RepeatTests(NewFeatureBase):
+    def test_weekly_series_and_series_delete(self):
+        sent = self.capture()
+        s, d = self.make(start="2027-02-01", end="2027-02-01", repeat={"every_weeks": 1, "until": "2027-03-01"})
+        self.assertEqual(s, 201)
+        starts = [r["start"] for r in d["requests"]]
+        self.assertEqual(starts[0], "2027-02-01")
+        self.assertTrue(all(r["series_id"] == d["request"]["series_id"] for r in d["requests"]))
+        self.assertGreaterEqual(len(starts), 4)
+        self.assertEqual(len(sent), 1)  # one email for the whole series
+        self.assertIn("times until", sent[0]["body_text"])
+        third = d["requests"][2]["id"]
+        s, d2 = self.call("delete", "POST", {"id": third, "series": True, "send_email": False}, user="ann@example.com")
+        self.assertEqual(s, 200)
+        self.assertEqual(len(d2["deleted_ids"]), len(starts) - 2)
+        _, lst = self.call("requests", user="ann@example.com", start="2027-01-01", end="2027-12-31")
+        self.assertEqual(len(lst["requests"]), 2)
+
+    def test_bad_repeats(self):
+        self.assertEqual(self.make(start="2027-02-01", end="2027-02-09",
+                                   repeat={"every_weeks": 1, "until": "2027-03-01"})[0], 400)
+        self.assertEqual(self.make(start="2027-02-01", end="2027-02-01",
+                                   repeat={"every_weeks": 9, "until": "2027-03-01"})[0], 400)
+        self.assertEqual(self.make(start="2027-02-01", end="2027-02-01",
+                                   repeat={"every_weeks": 1, "until": "2026-03-01"})[0], 400)
+
+
+class UndoAndHistoryTests(NewFeatureBase):
+    def test_delete_restore_history(self):
+        _, d = self.make(handoff="Deploys: ask Bob")
+        rid = d["request"]["id"]
+        self.assertEqual(d["request"]["handoff"], "Deploys: ask Bob")
+        self.call("update", "POST", {**d["request"], "end": "2026-12-28"}, user="ann@example.com")
+        self.call("delete", "POST", {"id": rid, "send_email": False}, user="ann@example.com")
+        s, _ = self.call("restore", "POST", {"ids": [rid]}, user="eve@example.com")
+        self.assertEqual(s, 403)
+        s, r = self.call("restore", "POST", {"ids": [rid]}, user="ann@example.com")
+        self.assertEqual(s, 200)
+        self.assertEqual(r["requests"][0]["id"], rid)
+        self.assertEqual(self.call("restore", "POST", {"ids": [rid]}, user="ann@example.com")[0], 404)
+        _, h = self.call("history", user="ann@example.com", id=rid)
+        self.assertEqual([x["action"] for x in h["history"]], ["created", "updated", "cancelled", "restored"])
+        self.assertIn("Dec 28", h["history"][1]["summary"])
+
+    def test_restore_email(self):
+        _, d = self.make()
+        self.call("delete", "POST", {"id": d["request"]["id"], "send_email": False}, user="ann@example.com")
+        sent = self.capture()
+        self.call("restore", "POST", {"ids": [d["request"]["id"]], "send_email": True}, user="ann@example.com")
+        self.assertEqual(sent[0]["event"], "restored")
+        self.assertIn("Back on", sent[0]["subject"])
+
+
+class AdminTests(NewFeatureBase):
+    def test_browser_mode_needs_key(self):
+        s, d = self.call("admin_settings", user="boss@example.com")
+        self.assertEqual(s, 403)
+        self.patch_cfg(permissions={"admin_key": "sekret"})
+        self.assertEqual(self.call("admin_settings", user="boss@example.com")[0], 403)
+        self.assertEqual(self.call("admin_settings", user="ann@example.com")[0], 403)
+        s, _ = self.call_key("admin_settings", "boss@example.com", "wrong")
+        self.assertEqual(s, 403)
+        s, d = self.call_key("admin_settings", "boss@example.com", "sekret")
+        self.assertEqual(s, 200)
+        self.assertIn("holidays", d["values"])
+        _, b = self.call("bootstrap", user="boss@example.com")
+        self.assertNotIn("sekret", json.dumps(b))
+
+    def test_non_admin_with_key_refused(self):
+        self.patch_cfg(permissions={"admin_key": "sekret"})
+        self.assertEqual(self.call_key("admin_settings", "ann@example.com", "sekret")[0], 403)
+
+    def test_server_mode_and_settings(self):
+        env = {"REMOTE_USER": "boss"}
+        body = {"changes": {"org_name": "Rocket Team", "blackouts": [
+            {"name": "Freeze", "start": "2027-05-03", "end": "2027-05-04", "mode": "block"}]}}
+        s, _ = self.call("admin_settings", "POST", body, env=env)
+        self.assertEqual(s, 200)
+        _, b = self.call("bootstrap", user="ann@example.com")
+        self.assertEqual(b["config"]["org_name"], "Rocket Team")
+        self.assertEqual(self.make(start="2027-05-03", end="2027-05-03")[0], 400)
+        s, d = self.call("admin_settings", "POST", {"changes": {"holidays": [{"name": "X", "rule": "fixed",
+                                                                             "month": 2, "day": 31}]}}, env=env)
+        self.assertEqual(s, 400)
+        self.assertEqual(self.call("admin_settings", "POST", {"changes": {"admin_key": "x"}}, env=env)[0], 400)
+        self.call("admin_settings", "POST", {"reset": ["org_name"]}, env=env)
+        _, b = self.call("bootstrap", user="ann@example.com")
+        self.assertNotEqual(b["config"]["org_name"], "Rocket Team")
+        _, log = self.call("audit", env=env)
+        self.assertEqual([e["action"] for e in log["entries"]][:3], ["settings", "settings", "settings"])
+
+    def test_deleted_list(self):
+        _, d = self.make()
+        self.call("delete", "POST", {"id": d["request"]["id"], "send_email": False}, user="ann@example.com")
+        _, lst = self.call("deleted", env={"REMOTE_USER": "boss"})
+        self.assertEqual(lst["requests"][0]["id"], d["request"]["id"])
+
+    def call_key(self, action, user, key):
+        headers = {"X-Requested-With": "ooo", "X-OOO-User": user, "X-OOO-Admin-Key": key}
+        s, _, p = ooo_core.handle("GET", {"action": action}, b"", headers, {})
+        return s, json.loads(p)
+
+
+class ReportTests(NewFeatureBase):
+    def test_report(self):
+        self.make()  # Dec 21-24, 2026
+        self.make(user="bob@example.com", name="Bob Ray", type="sick", start="2026-12-07", end="2026-12-07")
+        s, d = self.call("report", user="ann@example.com", start="2026-12-01", end="2026-12-31")
+        self.assertEqual(s, 200)
+        people = {p["email"]: p for p in d["people"]}
+        self.assertGreater(people["ann@example.com"]["total"], 0)
+        self.assertEqual(people["bob@example.com"]["total"], 1)
+        s, csv = self.call("report_csv", user="ann@example.com", start="2026-12-01", end="2026-12-31")
+        self.assertEqual(s, 200)
+        self.assertIn("Bob Ray", csv)
+
+    def test_reports_admin_only(self):
+        self.patch_cfg(permissions={"reports_admin_only": True})
+        self.assertEqual(self.call("report", user="ann@example.com")[0], 403)
+        self.assertEqual(self.call("report", env={"REMOTE_USER": "boss"})[0], 200)
+
+
+class BackupTests(NewFeatureBase):
+    def test_backup_list_download(self):
+        self.make()
+        env = {"REMOTE_USER": "boss"}
+        s, d = self.call("backup_now", "POST", {}, env=env)
+        self.assertEqual(s, 200)
+        name = d["backup"]["name"]
+        _, lst = self.call("backups", env=env)
+        self.assertEqual(lst["backups"][0]["name"], name)
+        hdr = {"X-Requested-With": "ooo"}
+        s, h, payload = ooo_core.handle("GET", {"action": "backup_download", "name": name}, b"", hdr, env)
+        self.assertEqual(s, 200)
+        self.assertTrue(payload.startswith(b"SQLite format 3"))
+        s, _, _ = ooo_core.handle("GET", {"action": "backup_download", "name": "../ooo.sqlite3"}, b"", hdr, env)
+        self.assertEqual(s, 400)
+        self.assertEqual(self.call("backups", user="ann@example.com")[0], 403)
+
+    def test_prune(self):
+        self.patch_cfg(backups={"enabled": True, "keep": 2})
+        cfg = ooo_core.load_config()
+        d = ooo_core.backup_dir(cfg)
+        for day in ("2026-01-01", "2026-01-02", "2026-01-03"):
+            open(os.path.join(d, f"ooo-{day}.sqlite3"), "wb").close()
+        ooo_core.make_backup(cfg)
+        self.assertEqual(len(ooo_core.list_backups(cfg)), 2)
+
+
+class MigrationTests(NewFeatureBase):
+    def test_old_database_upgrades(self):
+        import sqlite3
+        path = os.path.join(self.tmp, "ooo.sqlite3")
+        con = sqlite3.connect(path)
+        con.execute("CREATE TABLE requests (id TEXT PRIMARY KEY, name TEXT NOT NULL, email TEXT NOT NULL, "
+                    "type TEXT NOT NULL, start TEXT NOT NULL, end TEXT NOT NULL, half_start INTEGER NOT NULL DEFAULT 0, "
+                    "half_end INTEGER NOT NULL DEFAULT 0, tentative INTEGER NOT NULL DEFAULT 0, note TEXT NOT NULL DEFAULT '', "
+                    "coverage TEXT NOT NULL DEFAULT '', notify TEXT NOT NULL DEFAULT '[]', created_by TEXT NOT NULL DEFAULT '', "
+                    "created_at TEXT NOT NULL, updated_at TEXT NOT NULL, deleted INTEGER NOT NULL DEFAULT 0)")
+        con.execute("INSERT INTO requests(id,name,email,type,start,end,created_at,updated_at) "
+                    "VALUES('old1','Old Timer','old@example.com','vacation','2026-12-21','2026-12-22','x','x')")
+        con.commit()
+        con.close()
+        s, d = self.call("requests", user="ann@example.com", start="2026-12-01", end="2026-12-31")
+        self.assertEqual(s, 200)
+        self.assertEqual(d["requests"][0]["handoff"], "")
+
+
+class ScheduledTests(NewFeatureBase):
+    def run_job(self, *args):
+        import scheduled
+        import io
+        from contextlib import redirect_stdout
+        buf = io.StringIO()
+        with redirect_stdout(buf):
+            code = scheduled.main(list(args))
+        return code, buf.getvalue()
+
+    def test_reminder_once(self):
+        self.make(start="2026-12-21", end="2026-12-24", handoff="Ask Bob about deploys", coverage="Bob")
+        sent = self.capture()
+        code, out = self.run_job("reminders", "--date", "2026-12-18")  # Friday -> Monday start
+        self.assertEqual(code, 0)
+        reminders = [s for s in sent if s["event"] == "reminder"]
+        self.assertEqual(len(reminders), 1)
+        self.assertEqual(reminders[0]["recipients"], ["ann@example.com"])
+        self.assertIn("Ask Bob about deploys", reminders[0]["body_text"])
+        self.run_job("reminders", "--date", "2026-12-18")
+        self.assertEqual(len([s for s in sent if s["event"] == "reminder"]), 1)
+
+    def test_digest(self):
+        self.make()
+        sent = self.capture()
+        _, out = self.run_job("digest", "--date", "2026-12-21", "--to", "team@example.com")
+        self.assertEqual(sent[0]["event"], "digest")
+        self.assertEqual(sent[0]["recipients"], ["team@example.com"])
+        self.assertIn("Ann Lee", sent[0]["body_text"])
+        # daily: digest off by default, backup made once
+        sent.clear()
+        self.run_job("daily", "--date", "2026-12-21")
+        self.assertFalse([s for s in sent if s["event"] == "digest"])
+        cfg = ooo_core.load_config()
+        self.assertEqual(len(ooo_core.list_backups(cfg)), 1)
+
+    def test_dry_run_sends_nothing(self):
+        self.make()
+        sent = self.capture()
+        _, out = self.run_job("digest", "--dry-run", "--date", "2026-12-21", "--to", "team@example.com")
+        self.assertEqual(sent, [])
+        self.assertIn("[dry run]", out)

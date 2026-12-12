@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en" data-theme="space">
+<html lang="en" data-theme="minimal">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
@@ -94,6 +94,12 @@
             <label class="date-box"><span>Last day</span><input type="date" id="fEnd" required></label>
           </div>
           <div class="half-row" id="halfRow"></div>
+          <div class="repeat-row" id="repeatRow">
+            <label class="select-inline">Repeat
+              <select id="fRepeat"><option value="0">Doesn't repeat</option><option value="1">Every week</option><option value="2">Every 2 weeks</option><option value="4">Every 4 weeks</option></select>
+            </label>
+            <label class="select-inline" id="untilBox" hidden>until <input type="date" id="fUntil"></label>
+          </div>
           <div class="summary" id="fSummary" aria-live="polite"></div>
         </div>
 
@@ -124,6 +130,11 @@
         <div class="field">
           <label for="fNote">Note <span class="opt">optional</span></label>
           <textarea id="fNote" rows="3" maxlength="2000" placeholder="Anything the team should know, e.g. no laptop, reachable by phone"></textarea>
+        </div>
+
+        <div class="field">
+          <label for="fHandoff">Hand-off notes <span class="opt">optional</span></label>
+          <textarea id="fHandoff" rows="3" maxlength="4000" placeholder="What's in flight, who to ask for what, where files live. Included in the email and your day-before reminder."></textarea>
         </div>
 
         <label class="toggle"><input type="checkbox" id="fTentative"><span class="track"></span><span>Tentative (plans not final yet)</span></label>
@@ -184,6 +195,7 @@
     <header><h2 id="confirmTitle">Cancel this time off?</h2></header>
     <p class="lead" id="confirmText"></p>
     <label class="check"><input type="checkbox" id="confirmNotify" checked> <span>Let everyone who was notified know</span></label>
+    <label class="check" id="confirmSeriesRow" hidden><input type="checkbox" id="confirmSeries"> <span id="confirmSeriesText">Also cancel the later repeats</span></label>
     <footer><span class="spacer"></span><button class="btn ghost" data-close>Keep it</button><button class="btn danger" id="confirmOk">Yes, cancel it</button></footer>
   </dialog>
 
@@ -200,6 +212,7 @@
       <div><kbd>1</kbd> Month</div><div><kbd>2</kbd> Week</div>
       <div><kbd>3</kbd> Team timeline</div><div><kbd>4</kbd> Year</div>
       <div><kbd>5</kbd> List</div><div><kbd>?</kbd> This help</div>
+      <div><kbd>R</kbd> Reports</div><div><kbd>D</kbd> TV display</div>
       <div><kbd>Ctrl Enter</kbd> Save the form</div><div><kbd>Esc</kbd> Close anything</div>
     </div>
     <ul class="help-tips">
@@ -210,6 +223,7 @@
     </ul>
   </dialog>
 
+  <div class="chart-tip" id="chartTip" role="tooltip" hidden></div>
   <div class="toasts" id="toasts" aria-live="polite"></div>
   <script src="assets/app.js"></script>
 </body>

@@ -15,7 +15,9 @@
     "anyone_can_edit": false,
     "admins": [],
     "trust_remote_user": true,
-    "remote_user_domain": ""
+    "remote_user_domain": "",
+    "admin_key": "",
+    "reports_admin_only": false
   },
 
   "notifications": {
@@ -62,5 +64,11 @@
     { "name": "Christmas Day",             "rule": "fixed",       "month": 12, "day": 25, "observed": true }
   ],
 
-  "closures": []
+  "closures": [],
+
+  "blackouts": [],
+
+  "digest":    { "enabled": false, "weekday": "mon", "recipients": [], "include_next_week": true },
+  "reminders": { "enabled": true },
+  "backups":   { "enabled": true, "keep": 30, "dir": "" }
 }
