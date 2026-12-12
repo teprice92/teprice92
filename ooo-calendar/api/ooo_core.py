@@ -55,12 +55,21 @@ DEFAULT_CONFIG = {
     "blackouts": [],
     "digest": {"enabled": False, "weekday": "mon", "recipients": [], "include_next_week": True},
     "reminders": {"enabled": True},
+    "international": {
+        "enabled": True,
+        "label": "International travel",
+        "help": "Travelling outside the country needs extra approval before you go. "
+                "Follow the steps on the international travel page and allow at least two weeks.",
+        "link_url": "https://intranet.example.com/travel/international",
+        "link_text": "Start international travel approval",
+        "types": [],
+    },
     "backups": {"enabled": True, "keep": 30, "dir": ""},
 }
 
 # Config keys an admin may override from the admin page (stored in the database).
 EDITABLE_KEYS = ("org_name", "staffing_alert", "holidays", "closures", "blackouts", "off_fridays",
-                 "digest", "reminders")
+                 "digest", "reminders", "international")
 MAX_SERIES = 60
 
 SCHEMA = """
@@ -82,6 +91,7 @@ CREATE TABLE IF NOT EXISTS requests (
     updated_at  TEXT NOT NULL,
     deleted     INTEGER NOT NULL DEFAULT 0,
     handoff     TEXT NOT NULL DEFAULT '',
+    international INTEGER NOT NULL DEFAULT 0,
     series_id   TEXT NOT NULL DEFAULT '',
     reminder_sent TEXT NOT NULL DEFAULT ''
 );
@@ -118,6 +128,7 @@ MIGRATIONS = {
     "handoff": "ALTER TABLE requests ADD COLUMN handoff TEXT NOT NULL DEFAULT ''",
     "series_id": "ALTER TABLE requests ADD COLUMN series_id TEXT NOT NULL DEFAULT ''",
     "reminder_sent": "ALTER TABLE requests ADD COLUMN reminder_sent TEXT NOT NULL DEFAULT ''",
+    "international": "ALTER TABLE requests ADD COLUMN international INTEGER NOT NULL DEFAULT 0",
 }
 
 
@@ -472,7 +483,7 @@ def row_to_dict(row) -> dict:
         "tentative": bool(row["tentative"]), "note": row["note"], "coverage": row["coverage"],
         "notify": json.loads(row["notify"] or "[]"), "created_by": row["created_by"],
         "created_at": row["created_at"], "updated_at": row["updated_at"],
-        "handoff": row["handoff"], "series_id": row["series_id"],
+        "handoff": row["handoff"], "series_id": row["series_id"], "international": bool(row["international"]),
     }
 
 
@@ -526,6 +537,7 @@ def clean_request(payload: dict, cfg: dict) -> dict:
         "note": str(payload.get("note") or "").strip()[:2000],
         "coverage": str(payload.get("coverage") or "").strip()[:200],
         "handoff": str(payload.get("handoff") or "").strip()[:4000],
+        "international": bool(payload.get("international")),
         "notify": clean_emails(payload.get("notify") or [], cfg),
     }
 
@@ -583,6 +595,8 @@ def change_summary(cfg: dict, old: dict, new: dict) -> str:
         parts.append(f"Dates {short_range(old)} → {short_range(new)}")
     if old["type"] != new["type"]:
         parts.append(f"Type {type_info(cfg, old['type'])['label']} → {type_info(cfg, new['type'])['label']}")
+    if bool(old.get("international")) != bool(new.get("international")):
+        parts.append("Marked as international travel" if new.get("international") else "No longer international travel")
     if old["tentative"] != new["tentative"]:
         parts.append("Marked tentative" if new["tentative"] else "Confirmed (no longer tentative)")
     if old["email"].lower() != new["email"].lower() or old["name"] != new["name"]:
@@ -675,15 +689,21 @@ def build_email(cfg: dict, event: str, req: dict, previous=None):
     if event == "restored":
         subject = f"{prefix} Back on: {req['name']}, {t['label']}, {rng}".strip()
     repeat = req.get("repeat_text") or ""
+    intl = international_info(cfg) if req.get("international") else None
 
     lines = [f"{req['name']} {verb}.", "", f"  What:  {t['label']}{tentative}", f"  When:  {rng}"]
     if repeat:
         lines.append(f"  Repeats: {repeat}")
     lines.append(f"  Total: {days_txt}")
+    if intl:
+        lines.append(f"  Travel: {intl['label']}")
     if req.get("coverage"):
         lines.append(f"  Backup contact: {req['coverage']}")
     if req.get("note"):
         lines += ["", req["note"]]
+    if intl and event != "cancelled" and (intl["help"] or intl["link_url"]):
+        lines += ["", f"{intl['label']}: extra approval needed.", *([intl["help"]] if intl["help"] else []),
+                  *([f"{intl['link_text']}: {intl['link_url']}"] if intl["link_url"] else [])]
     if req.get("handoff") and event != "cancelled":
         lines += ["", "Hand-off notes:", req["handoff"]]
     if previous and event == "updated":
@@ -700,6 +720,8 @@ def build_email(cfg: dict, event: str, req: dict, previous=None):
     if repeat:
         rows.append(("Repeats", e(repeat)))
     rows.append(("Total", e(days_txt)))
+    if intl:
+        rows.append(("Travel", e(intl["label"])))
     if req.get("coverage"):
         rows.append(("Backup", e(req["coverage"])))
     if previous and event == "updated":
@@ -709,6 +731,14 @@ def build_email(cfg: dict, event: str, req: dict, previous=None):
         f'<td style="padding:6px 0;color:#0f172a;font-size:15px">{v}</td></tr>' for k, v in rows)
     note_html = (f'<p style="margin:16px 0 0;padding:12px 14px;background:#f1f5f9;border-radius:8px;'
                  f'color:#334155;font-size:14px;white-space:pre-wrap">{e(req["note"])}</p>') if req.get("note") else ""
+    if intl and event != "cancelled" and (intl["help"] or intl["link_url"]):
+        note_html += (f'<div style="margin:16px 0 0;padding:12px 14px;background:#fff7ed;border:1px solid #fed7aa;'
+                      f'border-radius:8px;color:#7c2d12;font-size:14px">'
+                      f'<b>{e(intl["label"])}: extra approval needed.</b>'
+                      + (f'<div style="margin-top:4px">{e(intl["help"])}</div>' if intl["help"] else "")
+                      + (f'<div style="margin-top:8px"><a href="{e(intl["link_url"])}" style="color:#c2410c;font-weight:600">'
+                         f'{e(intl["link_text"])} &rarr;</a></div>' if intl["link_url"] else "")
+                      + '</div>')
     if req.get("handoff") and event != "cancelled":
         note_html += (f'<div style="margin:18px 0 0;font-size:12px;letter-spacing:.06em;text-transform:uppercase;'
                       f'color:#64748b;font-weight:700">Hand-off notes</div>'
@@ -764,6 +794,8 @@ def build_ics(cfg: dict, reqs: list, method: str = "PUBLISH", cancelled: bool = 
             desc += f"\nBackup: {r['coverage']}"
         if r.get("note"):
             desc += f"\n\n{r['note']}"
+        if r.get("international"):
+            desc += "\n\n" + international_info(cfg)["label"]
         if r.get("handoff"):
             desc += f"\n\nHand-off notes:\n{r['handoff']}"
         status = "CANCELLED" if cancelled else ("TENTATIVE" if r.get("tentative") else "CONFIRMED")
@@ -954,6 +986,18 @@ def validate_setting(key: str, value, cfg: dict):
         return {"enabled": bool(value.get("enabled")), "weekday": wd,
                 "recipients": clean_emails(value.get("recipients") or [], cfg),
                 "include_next_week": bool(value.get("include_next_week", True))}
+    if key == "international":
+        if not isinstance(value, dict):
+            raise ApiError(400, "International travel settings must be an object")
+        url = str(value.get("link_url") or "").strip()
+        if url and not safe_url(url):
+            raise ApiError(400, "The approval link must start with https://, http://, mailto: or /")
+        types = {t["id"] for t in cfg.get("types") or []}
+        return {"enabled": bool(value.get("enabled")),
+                "label": _s(value.get("label") or "International travel", "Tick box label", 60),
+                "help": _s(value.get("help"), "Help text", 800),
+                "link_url": url, "link_text": _s(value.get("link_text") or "", "Link text", 80),
+                "types": [t for t in _list(value.get("types") or [], "Types", 50) if t in types]}
     if key == "reminders":
         if not isinstance(value, dict):
             raise ApiError(400, "Reminder settings must be an object")
@@ -1105,6 +1149,22 @@ def identity_from(cfg: dict, headers: dict, env: dict) -> tuple:
     return (hdr if EMAIL_RE.match(hdr) else ""), "browser"
 
 
+def safe_url(url) -> str:
+    """Only allow http(s), mailto and site-relative links in config-provided URLs."""
+    u = str(url or "").strip()
+    if re.match(r"^(https?://|mailto:|/)", u, re.I) and not u.startswith("//") and len(u) <= 500:
+        return u
+    return ""
+
+
+def international_info(cfg: dict) -> dict:
+    i = {**DEFAULT_CONFIG["international"], **(cfg.get("international") or {})}
+    return {"enabled": bool(i.get("enabled")), "label": str(i.get("label") or "International travel"),
+            "help": str(i.get("help") or ""), "link_url": safe_url(i.get("link_url")),
+            "link_text": str(i.get("link_text") or "International travel approval"),
+            "types": [str(t) for t in i.get("types") or []]}
+
+
 def public_config(cfg: dict) -> dict:
     keys = ["app_title", "org_name", "app_url", "email_domain", "default_theme", "week_start",
             "weekend_days", "staffing_alert", "types"]
@@ -1119,6 +1179,7 @@ def public_config(cfg: dict) -> dict:
     out["reports_admin_only"] = bool((cfg.get("permissions") or {}).get("reports_admin_only"))
     out["digest_enabled"] = bool((cfg.get("digest") or {}).get("enabled"))
     out["reminders_enabled"] = bool((cfg.get("reminders") or {}).get("enabled", True))
+    out["international"] = international_info(cfg)
     return out
 
 
@@ -1199,8 +1260,8 @@ def route(method: str, action: str, q: dict, body: bytes, headers: dict, env: di
             like = f"%{term}%"
             rows = con.execute(
                 "SELECT * FROM requests WHERE deleted=0 AND (lower(name) LIKE ? OR lower(email) LIKE ? "
-                "OR lower(note) LIKE ? OR lower(coverage) LIKE ? OR lower(type) LIKE ? OR lower(handoff) LIKE ?) "
-                "ORDER BY start DESC LIMIT 60", (like,) * 6).fetchall()
+                "OR lower(note) LIKE ? OR lower(coverage) LIKE ? OR lower(type) LIKE ? OR lower(handoff) LIKE ? OR (international=1 AND 'international travel' LIKE ?)) "
+                "ORDER BY start DESC LIMIT 60", (like,) * 7).fetchall()
             return 200, {"requests": [row_to_dict(r) for r in rows]}
 
         if action == "prefs" and method == "GET":
@@ -1236,10 +1297,11 @@ def route(method: str, action: str, q: dict, body: bytes, headers: dict, env: di
                         "created_at": ts, "updated_at": ts, "series_id": series_id}
                 con.execute(
                     "INSERT INTO requests(id,name,email,type,start,end,half_start,half_end,tentative,note,coverage,"
-                    "notify,created_by,created_at,updated_at,handoff,series_id) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                    "notify,created_by,created_at,updated_at,handoff,series_id,international) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                     (item["id"], item["name"], item["email"], item["type"], a, b,
                      int(item["half_start"]), int(item["half_end"]), int(item["tentative"]), item["note"],
-                     item["coverage"], json.dumps(item["notify"]), item["created_by"], ts, ts, item["handoff"], series_id))
+                     item["coverage"], json.dumps(item["notify"]), item["created_by"], ts, ts, item["handoff"], series_id,
+                     int(item["international"])))
                 created.append(item)
             first = created[0]
             summary = f"Booked {type_info(cfg, req['type'])['label']}, {short_range(first)}"
@@ -1273,11 +1335,11 @@ def route(method: str, action: str, q: dict, body: bytes, headers: dict, env: di
             moved = (old["start"], old["end"]) != (req["start"], req["end"])
             con.execute(
                 "UPDATE requests SET name=?,email=?,type=?,start=?,end=?,half_start=?,half_end=?,tentative=?,"
-                "note=?,coverage=?,notify=?,updated_at=?,handoff=?" + (",reminder_sent=''" if moved else "") +
+                "note=?,coverage=?,notify=?,updated_at=?,handoff=?,international=?" + (",reminder_sent=''" if moved else "") +
                 " WHERE id=?",
                 (req["name"], req["email"], req["type"], req["start"], req["end"], int(req["half_start"]),
                  int(req["half_end"]), int(req["tentative"]), req["note"], req["coverage"],
-                 json.dumps(req["notify"]), req["updated_at"], req["handoff"], req["id"]))
+                 json.dumps(req["notify"]), req["updated_at"], req["handoff"], int(req["international"]), req["id"]))
             audit(con, actor, "updated", req["id"], change_summary(cfg, old, req), before=old, after=req)
             remember_notify(con, identity or req["email"], req["name"], req["notify"])
             con.commit()
@@ -1389,13 +1451,13 @@ def route(method: str, action: str, q: dict, body: bytes, headers: dict, env: di
             buf = io.StringIO()
             w = csv.writer(buf)
             w.writerow(["Name", "Email", "Type", "Start", "End", "Half day start", "Half day end",
-                        "Working days", "Tentative", "Backup", "Note", "Hand-off notes", "Notified"])
+                        "Working days", "Tentative", "International", "Backup", "Note", "Hand-off notes", "Notified"])
             for r in rows:
                 d = row_to_dict(r)
                 w.writerow([d["name"], d["email"], type_info(cfg, d["type"])["label"], d["start"], d["end"],
                             "yes" if d["half_start"] else "", "yes" if d["half_end"] else "",
                             f"{working_days(cfg, d):g}", "yes" if d["tentative"] else "",
-                            d["coverage"], d["note"], d["handoff"], "; ".join(d["notify"])])
+                            "yes" if d["international"] else "", d["coverage"], d["note"], d["handoff"], "; ".join(d["notify"])])
             return 200, ("text/csv; charset=utf-8", "﻿" + buf.getvalue(), "time-off.csv")
 
         # ------------------------------------------------------------- admin only

@@ -24,6 +24,7 @@
 - **Calendar feeds:** subscribe to the team (or just yourself) from Outlook via an `.ics` URL. You can also export to CSV or `.ics`, and print.
 - **Repeating entries:** every week, 2 weeks or 4 weeks until a date (e.g. "remote every Friday"). One email covers the whole series, and you can cancel one occurrence or it and all later ones.
 - **Hand-off notes:** what's in flight and who to ask. They go in the email, in the `.ics` description, and in the day-before reminder.
+- **International travel tick box:** when ticked, the form shows your help text and a link to your company's extra approval steps. The trip is marked in the calendar, the email, the `.ics` invite, the CSV and the day-before reminder.
 - **Blackout dates** (release freezes, quarter end) shown hatched on the calendar. `warn` shows a warning in the form; `block` refuses the booking unless an admin makes it. Sick leave is exempt by default.
 - **Undo and change log:** cancelling shows an *Undo* button; every request has a *History* button; admins see the full log on the admin page and can restore anything that was cancelled.
 - **Reports** (<kbd>R</kbd>): days off per month, per person and per type for any range, with a table view and CSV export, plus a "Due for a break" list of people with no time off in 6 months and nothing booked.
@@ -125,9 +126,10 @@ Changes apply on the next page load; no restart is needed.
 | `blackouts` | Periods when time off is discouraged or blocked. See *Blackout dates* below. |
 | `digest` | Weekly "who's out" email: `enabled`, `weekday` (`"mon"`), `recipients` (falls back to `notifications.always_notify`), `include_next_week`. |
 | `reminders` | `enabled`: email people the working day before their time off starts. |
+| `international` | The international travel tick box: `enabled`, `label`, `help` (shown when ticked), `link_url` (your approval page; must start with `https://`, `http://`, `mailto:` or `/`), `link_text`, `types` (type ids to show it for; empty means all). **The shipped help text and link are placeholders: change them.** |
 | `backups` | `enabled`, `keep` (how many daily copies to keep, default 30), `dir` (default `data/backups`). |
 
-Admins can also change `org_name`, `staffing_alert`, `holidays`, `off_fridays`, `closures`, `blackouts`, `digest` and `reminders` on the **admin page**. Those changes are stored in the database and win over `config.json`; each section has a *Reset to config.json* button. Everything else is file-only.
+Admins can also change `org_name`, `staffing_alert`, `holidays`, `off_fridays`, `closures`, `blackouts`, `digest` and `reminders` and `international` on the **admin page**. Those changes are stored in the database and win over `config.json`; each section has a *Reset to config.json* button. Everything else is file-only.
 
 ### Holidays
 

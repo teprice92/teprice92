@@ -478,3 +478,57 @@ class ScheduledTests(NewFeatureBase):
         _, out = self.run_job("digest", "--dry-run", "--date", "2026-12-21", "--to", "team@example.com")
         self.assertEqual(sent, [])
         self.assertIn("[dry run]", out)
+
+
+class InternationalTests(NewFeatureBase):
+    def test_flag_saved_emailed_and_exported(self):
+        sent = self.capture()
+        s, d = self.make(international=True)
+        self.assertEqual(s, 201)
+        self.assertTrue(d["request"]["international"])
+        mail = sent[0]
+        self.assertIn("Travel: International travel", mail["body_text"])
+        self.assertIn("intranet.example.com/travel/international", mail["body_text"])
+        self.assertIn("extra approval needed", mail["body_html"])
+        self.assertIn("International travel", mail["ics"].replace("\r\n ", ""))
+        _, csv = self.call("csv", user="ann@example.com", start="2026-12-01", end="2026-12-31")
+        self.assertIn("International", csv.splitlines()[0])
+        _, found = self.call("search", user="ann@example.com", q="internat")
+        self.assertEqual(len(found["requests"]), 1)
+        rid = d["request"]["id"]
+        self.call("update", "POST", {**d["request"], "international": False, "send_email": False}, user="ann@example.com")
+        _, h = self.call("history", user="ann@example.com", id=rid)
+        self.assertIn("No longer international", h["history"][-1]["summary"])
+
+    def test_plain_request_has_no_callout(self):
+        sent = self.capture()
+        self.make()
+        self.assertNotIn("extra approval", sent[0]["body_text"])
+
+    def test_public_config_and_admin(self):
+        _, b = self.call("bootstrap", user="ann@example.com")
+        self.assertTrue(b["config"]["international"]["enabled"])
+        env = {"REMOTE_USER": "boss"}
+        bad = {"changes": {"international": {"enabled": True, "link_url": "javascript:alert(1)"}}}
+        self.assertEqual(self.call("admin_settings", "POST", bad, env=env)[0], 400)
+        good = {"changes": {"international": {"enabled": True, "label": "Going abroad?", "help": "See HR.",
+                                              "link_url": "https://hr.example.com/abroad", "link_text": "HR form",
+                                              "types": ["vacation", "nope"]}}}
+        self.assertEqual(self.call("admin_settings", "POST", good, env=env)[0], 200)
+        _, b = self.call("bootstrap", user="ann@example.com")
+        intl = b["config"]["international"]
+        self.assertEqual((intl["label"], intl["link_url"], intl["types"]), ("Going abroad?", "https://hr.example.com/abroad", ["vacation"]))
+
+    def test_unsafe_url_in_config_file_dropped(self):
+        self.patch_cfg(international={"enabled": True, "link_url": "javascript:alert(1)"})
+        _, b = self.call("bootstrap", user="ann@example.com")
+        self.assertEqual(b["config"]["international"]["link_url"], "")
+
+    def test_reminder_mentions_approval(self):
+        self.make(international=True)
+        sent = self.capture()
+        import scheduled, io
+        from contextlib import redirect_stdout
+        with redirect_stdout(io.StringIO()):
+            scheduled.main(["reminders", "--date", "2026-12-18"])
+        self.assertIn("make sure your extra approval is done", sent[0]["body_text"])

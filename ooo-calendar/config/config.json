@@ -70,5 +70,14 @@
 
   "digest":    { "enabled": false, "weekday": "mon", "recipients": [], "include_next_week": true },
   "reminders": { "enabled": true },
+
+  "international": {
+    "enabled": true,
+    "label": "International travel",
+    "help": "Travelling outside the country needs extra approval before you go. Follow the steps on the international travel page and allow at least two weeks.",
+    "link_url": "https://intranet.example.com/travel/international",
+    "link_text": "Start international travel approval",
+    "types": []
+  },
   "backups":   { "enabled": true, "keep": 30, "dir": "" }
 }

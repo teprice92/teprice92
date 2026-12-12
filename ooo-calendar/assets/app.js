@@ -73,6 +73,8 @@ const ICONS = {
   history: '<path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5M12 7v5l3 2"/>',
   repeat: '<path d="M17 2l4 4-4 4"/><path d="M3 11V9a3 3 0 0 1 3-3h15M7 22l-4-4 4-4"/><path d="M21 13v2a3 3 0 0 1-3 3H3"/>',
   undo: '<path d="M9 14L4 9l5-5"/><path d="M4 9h11a5 5 0 0 1 0 10h-3"/>',
+  globe: '<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/>',
+  external: '<path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/>',
   lock: '<rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/>',
   ban: '<circle cx="12" cy="12" r="9"/><path d="M5.6 5.6l12.8 12.8"/>',
 };
@@ -460,7 +462,7 @@ function renderWeek(el) {
           else if (iso === r.end && r.half_end) portion = 'Until noon';
           return `<button class="card ${r.tentative ? 'tentative' : ''} ${isMine(r) ? 'mine' : ''}" data-req="${r.id}" style="--c:${t.color}">
             <span class="card-top">${avatar(r.name, r.email)}<span class="who"><b>${esc(r.name)}</b><span>${dot(t)}${esc(t.label)}</span></span></span>
-            <span class="card-meta">${len > 1 ? `<span>Day ${idx} of ${len}</span>` : ''}${portion ? `<span class="pill">${portion}</span>` : ''}${r.tentative ? '<span class="pill">Tentative</span>' : ''}</span>
+            <span class="card-meta">${len > 1 ? `<span>Day ${idx} of ${len}</span>` : ''}${portion ? `<span class="pill">${portion}</span>` : ''}${r.tentative ? '<span class="pill">Tentative</span>' : ''}${r.international ? `<span class="pill" title="${esc(intlCfg().label)}">${icon('globe')}Intl</span>` : ''}</span>
             ${r.coverage ? `<span class="card-line">Backup: ${esc(r.coverage)}</span>` : ''}
             ${r.note ? `<span class="card-note">${esc(r.note)}</span>` : ''}
           </button>`;
@@ -593,7 +595,7 @@ function renderList(el) {
       <span class="ldate"><b>${s.getUTCDate()}${r.start !== r.end ? `–${e.getUTCMonth() !== s.getUTCMonth() ? esc(D.fmt(e, { month: 'short' })) + ' ' : ''}${e.getUTCDate()}` : ''}</b><span>${esc(D.fmt(s, { weekday: 'short' }))}${r.start !== r.end ? '–' + esc(D.fmt(e, { weekday: 'short' })) : ''}</span></span>
       ${avatar(r.name, r.email)}
       <span class="lmain"><b>${esc(r.name)}</b><span>${esc(rangeText(r))}${r.note ? ' · ' + esc(r.note) : ''}</span></span>
-      <span class="ltype">${dot(t)}${esc(t.label)}${r.tentative ? ' · tentative' : ''}</span>
+      <span class="ltype">${dot(t)}${esc(t.label)}${r.tentative ? ' · tentative' : ''}${r.international ? ` · <span class="intl-mark">${icon('globe')}${esc(intlCfg().label)}</span>` : ''}</span>
       <span class="ldays">${counts(r) ? fmtDays(workdays(r)) : '—'}</span>
       <span class="lnotify" title="${esc(r.notify.join(', '))}">${r.notify.length ? icon('mail') + r.notify.length : ''}</span>
     </button>`;
@@ -709,6 +711,7 @@ function reqPopover(r, anchor) {
     <div class="pop-body">
       <div class="pop-who">${avatar(r.name, r.email, 'lg')}<div><b>${esc(r.name)}</b><a href="mailto:${esc(r.email)}">${esc(r.email)}</a></div></div>
       <div class="pop-when">${icon('calendar')}<div><b>${esc(rangeText(r))}</b><span>${counts(r) ? fmtDays(workdays(r)) + ' · ' : ''}back ${esc(D.fmt(r.half_end ? r.end : nextWorkday(r.end), { weekday: 'long', month: 'short', day: 'numeric' }))}${r.half_end ? ' afternoon' : ''}</span></div></div>
+      ${r.international ? intlLine(r) : ''}
       ${r.coverage ? `<div class="pop-line">${icon('shield')}<span>Backup: <b>${esc(r.coverage)}</b></span></div>` : ''}
       ${r.note ? `<div class="pop-note">${esc(r.note)}</div>` : ''}
       ${r.handoff ? `<div class="pop-handoff"><span class="pop-label">Hand-off notes</span><div>${esc(r.handoff)}</div></div>` : ''}
@@ -826,6 +829,8 @@ async function openForm(pre = {}) {
   $('#repeatRow').hidden = !!r;
   $('#fRepeat').value = '0'; $('#untilBox').hidden = true; $('#fUntil').value = '';
   $('#fTentative').checked = !!v.tentative;
+  $('#fIntl').checked = !!v.international;
+  syncIntl();
   $('#fSendEmail').checked = S.cfg.notifications_enabled;
   $('#fSendEmail').disabled = !S.cfg.notifications_enabled;
   $('#fSendEmail').closest('label').title = S.cfg.notifications_enabled ? '' : 'Email is turned off on the server';
@@ -870,6 +875,20 @@ function renderHalf() {
     : `<label class="toggle sm"><input type="checkbox" data-half="start" ${F.half.start ? 'checked' : ''}><span class="track"></span><span>Leaving at noon on the first day</span></label>
        <label class="toggle sm"><input type="checkbox" data-half="end" ${F.half.end ? 'checked' : ''}><span class="track"></span><span>Back at noon on the last day</span></label>`;
 }
+const intlCfg = () => S.cfg.international || { enabled: false };
+const intlAllowed = type => { const c = intlCfg(); return !!c.enabled && (!c.types?.length || c.types.includes(type)); };
+function syncIntl() {
+  const c = intlCfg(), on = intlAllowed($('#typeGrid input:checked')?.value);
+  $('#intlBox').hidden = !on;
+  $('#intlLabel').textContent = c.label || 'International travel';
+  const help = $('#intlHelp');
+  help.hidden = !(on && $('#fIntl').checked && (c.help || c.link_url));
+  if (!help.hidden) help.innerHTML = `${icon('globe')}<div><b>Extra approval needed.</b>${c.help ? ` ${esc(c.help)}` : ''}${c.link_url ? `<a href="${esc(c.link_url)}" target="_blank" rel="noopener">${esc(c.link_text || 'Start the approval')}${icon('external')}</a>` : ''}</div>`;
+}
+function intlLine(r) {
+  const c = intlCfg();
+  return `<div class="pop-line intl">${icon('globe')}<span><b>${esc(c.label || 'International travel')}</b>${c.link_url && canEdit(r) ? ` · <a href="${esc(c.link_url)}" target="_blank" rel="noopener">${esc(c.link_text || 'Approval steps')}</a>` : ''}</span></div>`;
+}
 function formValue() {
   return {
     type: $('#typeGrid input:checked')?.value,
@@ -879,6 +898,7 @@ function formValue() {
     coverage: $('#fCoverage').value.trim(), note: $('#fNote').value.trim(),
     tentative: $('#fTentative').checked, notify: [...F.notify], send_email: $('#fSendEmail').checked,
     handoff: $('#fHandoff').value.trim(),
+    international: intlAllowed($('#typeGrid input:checked')?.value) && $('#fIntl').checked,
     repeat: !F.editing && +$('#fRepeat').value ? { every_weeks: +$('#fRepeat').value, until: $('#fUntil').value } : null,
   };
 }
@@ -1196,7 +1216,7 @@ function paletteSearch(fromRemote = false) {
     const reqs = [...S.reqs.values(), ...P.remote].filter(r => {
       if (seen.has(r.id)) return false; seen.add(r.id);
       const t = typeOf(r.type);
-      return match(`${r.name} ${r.email} ${t.label} ${r.note} ${r.coverage} ${r.start} ${r.end} ${D.fmt(r.start, { month: 'long', year: 'numeric' })} ${r.tentative ? 'tentative' : ''}`);
+      return match(`${r.name} ${r.email} ${t.label} ${r.note} ${r.coverage} ${r.start} ${r.end} ${D.fmt(r.start, { month: 'long', year: 'numeric' })} ${r.tentative ? 'tentative' : ''} ${r.international ? 'international travel' : ''}`);
     }).sort((a, b) => Math.abs(D.diff(D.today(), D.parse(a.start))) - Math.abs(D.diff(D.today(), D.parse(b.start)))).slice(0, 8);
     if (reqs.length) groups.push(['Time off', reqs.map(r => ({ label: `${r.name}: ${typeOf(r.type).label}`, sub: rangeText(r) + (r.note ? ` · ${r.note}` : ''), typeColor: typeOf(r.type).color, run: () => jumpTo(r) }))]);
     const hols = Object.entries(S.days).flatMap(([iso, tags]) => tags.filter(t => t.kind !== 'offday' && match(`${t.name} ${iso}`)).map(t => [iso, t])).sort((a, b) => a[0].localeCompare(b[0]))
@@ -1480,7 +1500,7 @@ async function adminSettings(body) {
   const v = st.values, ov = new Set(st.overridden);
   const badge = keys => keys.some(k => ov.has(k)) ? `<span class="pill">Edited here</span>` : '';
   const foot = (keys, id) => `<div class="card-foot">${keys.some(k => ov.has(k)) ? `<button class="btn ghost sm" data-reset="${keys.join(',')}">Reset to config file</button>` : ''}<span class="spacer"></span><button class="btn primary sm" data-save="${id}">Save</button></div>`;
-  const of = v.off_fridays || {}, dg = v.digest || {}, rm = v.reminders || {};
+  const of = v.off_fridays || {}, dg = v.digest || {}, rm = v.reminders || {}, it = v.international || {};
   const y = D.today().getUTCFullYear();
   body.innerHTML = `<div class="admin-grid">
     <section class="pcard" data-sec="general"><h3>General ${badge(['org_name', 'staffing_alert'])}</h3>
@@ -1496,6 +1516,16 @@ async function adminSettings(body) {
       <label class="toggle"><input type="checkbox" id="sRemind" ${rm.enabled !== false ? 'checked' : ''}><span class="track"></span><span><b>Day-before reminders</b> with an auto-reply, hand-off and backup checklist</span></label>
       <p class="hint">${icon('alert')} Both are sent by the scheduled job (<code>api/scheduled.py daily</code>). Set it up once with cron; see the README.${st.notifications_enabled ? '' : ' <b>Email is turned off in config.json</b>, so nothing will be sent.'}</p>
       ${foot(['digest', 'reminders'], 'emails')}</section>
+
+    <section class="pcard wide" data-sec="intl"><h3>International travel ${badge(['international'])}</h3>
+      <p class="hint">Adds a tick box to the request form. When it's ticked, people see this help text and link, and it's included in the email and their day-before reminder.</p>
+      <label class="toggle"><input type="checkbox" id="sIntlOn" ${it.enabled ? 'checked' : ''}><span class="track"></span><span>Show the international travel tick box</span></label>
+      <div class="field two"><label>Tick box label<input id="sIntlLabel" value="${esc(it.label || 'International travel')}" maxlength="60"></label>
+      <label>Link text<input id="sIntlLinkText" value="${esc(it.link_text || '')}" maxlength="80" placeholder="Start international travel approval"></label></div>
+      <div class="field"><label>Approval link<input id="sIntlUrl" type="url" value="${esc(it.link_url || '')}" maxlength="500" placeholder="https://intranet.example.com/travel/international"></label></div>
+      <div class="field"><label>Help text<textarea id="sIntlHelp" rows="3" maxlength="800">${esc(it.help || '')}</textarea></label></div>
+      <div class="field"><span class="lbl">Show it for</span><div class="nth-row">${(st.types || []).map(ty => `<label class="check sm"><input type="checkbox" data-intl-type="${esc(ty.id)}" ${!(it.types || []).length || it.types.includes(ty.id) ? 'checked' : ''}><span>${esc(ty.label)}</span></label>`).join('')}</div></div>
+      ${foot(['international'], 'intl')}</section>
 
     <section class="pcard wide" data-sec="holidays"><h3>Holidays ${badge(['holidays'])}</h3>
       <div class="hol-layout"><div><div class="ed-list" id="holList">${(v.holidays || []).map(holidayRow).join('')}</div>
@@ -1551,6 +1581,10 @@ async function adminSettings(body) {
       const changes = {
         general: () => ({ org_name: $('#sOrg').value, staffing_alert: +$('#sAlert').value || 0 }),
         emails: () => ({ digest: { enabled: $('#sDigest').checked, weekday: $('#sDigestDay').value, recipients: list($('#sDigestTo').value), include_next_week: $('#sDigestNext').checked }, reminders: { enabled: $('#sRemind').checked } }),
+        intl: () => {
+          const all = $$('[data-intl-type]', body), on = all.filter(i => i.checked).map(i => i.dataset.intlType);
+          return { international: { enabled: $('#sIntlOn').checked, label: $('#sIntlLabel').value, help: $('#sIntlHelp').value.trim(), link_url: $('#sIntlUrl').value.trim(), link_text: $('#sIntlLinkText').value, types: on.length === all.length ? [] : on } };
+        },
         holidays: () => ({ holidays: readRows($('#holList'), 'holiday') }),
         blackouts: () => ({ blackouts: readRows($('#blkList'), 'blackout') }),
         closures: () => ({ closures: readRows($('#cloList'), 'closure') }),
@@ -1762,7 +1796,8 @@ function bind() {
   });
   $('#reqForm').addEventListener('change', e => {
     if (e.target.dataset.half) { F.half[e.target.dataset.half] = e.target.checked; updateSummary(); }
-    if (e.target.name === 'type') updateSummary();
+    if (e.target.name === 'type') { updateSummary(); syncIntl(); }
+    if (e.target.id === 'fIntl') syncIntl();
   });
   $('#quickDates').onclick = e => {
     const b = e.target.closest('[data-qa]'); if (!b) return;

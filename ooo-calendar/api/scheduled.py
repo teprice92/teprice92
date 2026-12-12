@@ -255,6 +255,13 @@ def build_reminder(cfg, r):
                  "and who to ask for what.", ""]
     text.append(f"3. Backup contact: {r['coverage']}" if r.get("coverage") else
                 "3. You haven't named a backup contact. Worth adding one so people know who to ask.")
+    intl = core.international_info(cfg) if r.get("international") else None
+    if intl:
+        text += ["", f"4. {intl['label']}: make sure your extra approval is done."]
+        if intl["help"]:
+            text.append("   " + intl["help"])
+        if intl["link_url"]:
+            text.append(f"   {intl['link_text']}: {intl['link_url']}")
     if cfg.get("app_url"):
         text += ["", f"Team calendar: {cfg['app_url']}"]
     text += ["", "Enjoy your time off!"]
@@ -270,6 +277,11 @@ def build_reminder(cfg, r):
                   else f'<div style="{muted}">You haven’t added any yet. Open your request on the calendar to add what’s in flight and who to ask for what.</div>')
     steps += step(3, "Backup contact", f'<div style="{muted}">{E(r["coverage"])}</div>' if r.get("coverage")
                   else f'<div style="{muted}">None named yet. Worth adding one so people know who to ask.</div>')
+    if intl:
+        steps += step(4, f'{intl["label"]}: approval done?',
+                      (f'<div style="{muted}">{E(intl["help"])}</div>' if intl["help"] else "")
+                      + (f'<div style="margin-top:6px"><a href="{E(intl["link_url"])}" style="color:#0071e3;font-weight:600;'
+                         f'text-decoration:none">{E(intl["link_text"])} &rarr;</a></div>' if intl["link_url"] else ""))
     inner = (f'<p style="margin:0;font-size:15px;color:#1d1d1f">Your {E(t["label"].lower())} starts <b>{a:%A}, {a:%B} {a.day}</b>. '
              f'You’re back on {E(back_on(cfg, r))}.</p>'
              f'<table role="presentation" cellspacing="0" cellpadding="0" style="margin-top:8px">{steps}</table>'
