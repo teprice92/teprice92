@@ -1433,7 +1433,7 @@ function holidayFields(h) {
     case 'nth_weekday': return `<select data-k="n" aria-label="Which">${N_OPTS(h.n ?? 1)}</select><select data-k="weekday" aria-label="Weekday">${WD_OPTS(h.weekday || 'mon')}</select><span>of</span><select data-k="month" aria-label="Month">${MONTH_OPTS(h.month || 1)}</select><label class="inline-num">+<input type="number" data-k="offset_days" value="${h.offset_days || 0}" min="-30" max="30" aria-label="Days after">days</label>`;
     case 'date': return `<input type="date" data-k="date" value="${esc(h.date || '')}" aria-label="Date">`;
     case 'easter': return `<label class="inline-num"><input type="number" data-k="offset_days" value="${h.offset_days || 0}" min="-60" max="60" aria-label="Days from Easter"> days from Easter Sunday</label>`;
-    default: return `<select data-k="month" aria-label="Month">${MONTH_OPTS(h.month || 1)}</select><input type="number" data-k="day" value="${h.day || 1}" min="1" max="31" class="w-day" aria-label="Day"><label class="check sm"><input type="checkbox" data-k="observed" ${h.observed ? 'checked' : ''}><span>Weekday off if it falls on a weekend</span></label>`;
+    default: return `<select data-k="month" aria-label="Month">${MONTH_OPTS(h.month || 1)}</select><input type="number" data-k="day" value="${h.day || 1}" min="1" max="31" class="w-day" aria-label="Day"><label class="toggle sm"><input type="checkbox" data-k="observed" ${h.observed ? 'checked' : ''}><span class="track"></span><span>Weekday off if it falls on a weekend</span></label>`;
   }
 }
 const holidayRow = h => `<div class="ed-row hol-row" data-extra="${esc(JSON.stringify({ from_year: h.from_year, until_year: h.until_year }))}">
@@ -1512,7 +1512,7 @@ async function adminSettings(body) {
       <label class="toggle"><input type="checkbox" id="sDigest" ${dg.enabled ? 'checked' : ''}><span class="track"></span><span><b>Weekly “who's out” digest</b></span></label>
       <div class="field two"><label>Send on<select id="sDigestDay">${WD_OPTS(dg.weekday || 'mon')}</select></label>
       <label>Recipients<input id="sDigestTo" value="${esc((dg.recipients || []).join(', '))}" placeholder="team@company.com, lead@company.com"></label></div>
-      <label class="check"><input type="checkbox" id="sDigestNext" ${dg.include_next_week !== false ? 'checked' : ''}><span>Include next week</span></label>
+      <label class="toggle sm"><input type="checkbox" id="sDigestNext" ${dg.include_next_week !== false ? 'checked' : ''}><span class="track"></span><span>Include next week</span></label>
       <label class="toggle"><input type="checkbox" id="sRemind" ${rm.enabled !== false ? 'checked' : ''}><span class="track"></span><span><b>Day-before reminders</b> with an auto-reply, hand-off and backup checklist</span></label>
       <p class="hint">${icon('alert')} Both are sent by the scheduled job (<code>api/scheduled.py daily</code>). Set it up once with cron; see the README.${st.notifications_enabled ? '' : ' <b>Email is turned off in config.json</b>, so nothing will be sent.'}</p>
       ${foot(['digest', 'reminders'], 'emails')}</section>
@@ -1553,7 +1553,7 @@ async function adminSettings(body) {
       <div class="field" data-off="nth_of_month"><span class="lbl">Which Fridays</span><div class="nth-row">${[[1, '1st'], [2, '2nd'], [3, '3rd'], [4, '4th'], [5, '5th'], [-1, 'Last']].map(([n, l]) => `<label class="check sm"><input type="checkbox" data-nth="${n}" ${(of.nth || []).includes(n) ? 'checked' : ''}><span>${l}</span></label>`).join('')}</div></div>
       <div class="field two"><label>Extra off days<input id="sOffDates" value="${esc((of.dates || []).join(', '))}" placeholder="2027-07-02, …"></label>
       <label>Skip these<input id="sOffSkip" value="${esc((of.exclude || []).join(', '))}" placeholder="2027-12-24, …"></label></div>
-      <label class="check"><input type="checkbox" id="sOffHol" ${of.skip_if_holiday !== false ? 'checked' : ''}><span>No off Friday when it's already a holiday</span></label>
+      <label class="toggle sm"><input type="checkbox" id="sOffHol" ${of.skip_if_holiday !== false ? 'checked' : ''}><span class="track"></span><span>No off Friday when it's already a holiday</span></label>
       ${foot(['off_fridays'], 'off')}</section>
   </div>`;
   const syncOff = () => $$('[data-off]', body).forEach(f => { f.hidden = f.dataset.off !== $('#sOffMode').value; });

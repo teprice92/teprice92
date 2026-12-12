@@ -444,6 +444,9 @@ kbd {
 .toggle.sm .track { width: 30px; height: 18px; }
 .toggle.sm .track::after { width: 14px; height: 14px; }
 .toggle.sm input:checked + .track::after { transform: translateX(12px); }
+.toggle:has(input:disabled) { cursor: not-allowed; opacity: .55; }
+.modal > .toggle { display: flex; margin: 0 24px 12px; font-size: 14px; }
+.send-toggle { margin-top: 2px; }
 .check { display: flex; align-items: center; gap: 8px; font-size: 13px; cursor: pointer; }
 .check input { width: 16px; height: 16px; accent-color: var(--accent); }
 

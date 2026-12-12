@@ -117,7 +117,7 @@
             <input id="notifyInput" placeholder="Type a name or email, press Enter" aria-describedby="notifyHint">
           </div>
           <div class="suggest" id="notifySuggest" role="listbox" hidden></div>
-          <label class="check"><input type="checkbox" id="fSendEmail" checked> <span>Email the people above (and me) about this</span></label>
+          <label class="toggle send-toggle"><input type="checkbox" id="fSendEmail" checked><span class="track"></span><span>Email the people above (and me) about this</span></label>
           <div class="always" id="alwaysNotify"></div>
         </div>
 
@@ -199,8 +199,8 @@
   <dialog class="modal" id="confirmDialog">
     <header><h2 id="confirmTitle">Cancel this time off?</h2></header>
     <p class="lead" id="confirmText"></p>
-    <label class="check"><input type="checkbox" id="confirmNotify" checked> <span>Let everyone who was notified know</span></label>
-    <label class="check" id="confirmSeriesRow" hidden><input type="checkbox" id="confirmSeries"> <span id="confirmSeriesText">Also cancel the later repeats</span></label>
+    <label class="toggle"><input type="checkbox" id="confirmNotify" checked><span class="track"></span><span>Let everyone who was notified know</span></label>
+    <label class="toggle" id="confirmSeriesRow" hidden><input type="checkbox" id="confirmSeries"><span class="track"></span><span id="confirmSeriesText">Also cancel the later repeats</span></label>
     <footer><span class="spacer"></span><button class="btn ghost" data-close>Keep it</button><button class="btn danger" id="confirmOk">Yes, cancel it</button></footer>
   </dialog>
 
