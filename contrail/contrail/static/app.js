@@ -25,6 +25,7 @@ const ICONS = {
   globe: '<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/>',
   launch: '<path d="M7 17 17 7M8 7h9v9"/>',
   book: '<path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20V3H6.5A2.5 2.5 0 0 0 4 5.5z"/><path d="M4 19.5A2.5 2.5 0 0 0 6.5 22H20v-5"/>',
+  link: '<path d="M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7"/><path d="M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7"/>',
   x: '<path d="M18 6 6 18M6 6l12 12"/>',
   alert: '<path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0zM12 9v4M12 17h.01"/>',
 };
@@ -407,99 +408,187 @@ async function viewAdd(params) {
 const linkRow = (k, v) => `<div class="link-row"><input class="input lk" aria-label="Link label" placeholder="Label, e.g. dashboard" value="${esc(k)}">
   <input class="input lv" type="url" aria-label="Link address" placeholder="https://…" value="${esc(v)}"><button type="button" class="icon-btn" data-drop-link aria-label="Take this link off">${icon('x')}</button></div>`;
 
+/* Plain-language help for the two required choices. */
+const TYPE_HELP = {
+  tool: 'An app or program people run', library: 'Code other people import', script: 'A script you run on your own data',
+  method: 'A documented way of doing something', dataset: 'Data others can use', model: 'A simulation or analysis model',
+  template: 'A starting point to copy', service: 'Something running that people call', 'test-setup': 'A rig, fixture or test harness',
+};
+const MATURITY_HELP = {
+  experimental: 'Works on my machine', 'team-use': 'Used by my team', 'multi-team': 'Used by several teams',
+  supported: 'Someone answers questions and fixes bugs', deprecated: "Don't start using it",
+};
+/* "Where can people get it?" Each choice shows only its own box. */
+const SOURCES = [
+  ['launch', 'launch', 'Open or run it', 'Web app, notebook, dashboard, install page'],
+  ['repo', 'git', 'Code in GitLab', 'Its releases get summarised automatically'],
+  ['docs', 'book', 'Docs or Confluence', 'How to use it, the method write-up'],
+  ['other', 'link', 'Something else', 'Video, Teams channel, example data'],
+];
+/* What a type usually comes with, so the right box is already open. */
+const TYPE_SOURCES = { tool: ['launch'], service: ['launch'], model: ['repo'], library: ['repo'], script: ['repo'], template: ['repo'],
+  'test-setup': ['docs'], method: ['docs'], dataset: ['docs'] };
+
 function renderForm(e, { edit = false, similar = [], fromAi = false } = {}) {
-  const tax = S.tax, t = e.tags || {};
+  const tax = S.tax, t = e.tags || {}, L = e.links || {};
   const chips = (cat, sel) => `<div class="tagpick" data-cat="${cat}">${tax[cat].map(v => `<button type="button" class="chip" aria-pressed="${(sel || []).includes(v)}" data-v="${v}">${label(v)}</button>`).join('')}</div>`;
-  const opt = (cat, sel) => `<select class="input" id="f_${cat}"><option value="">Choose…</option>${tax[cat].map(v => `<option value="${v}" ${v === sel ? 'selected' : ''}>${label(v)}</option>`).join('')}</select>`;
+  const pick = (cat, sel, help) => `<div class="choice" role="radiogroup" data-one="${cat}">${tax[cat].map(v => `<button type="button" class="chip" role="radio" aria-checked="${v === sel}" data-v="${v}" title="${esc(help[v] || '')}">${esc(label(v).replace(/^\w/, c => c.toUpperCase()))}</button>`).join('')}</div>`;
+  const others = Object.entries(L).filter(([k]) => !LINK_META[k]);
+  const on = new Set([...['launch', 'repo', 'docs'].filter(k => L[k]), ...(others.length ? ['other'] : [])]);
+  let sourcesTouched = on.size > 0;
+  const owner = edit || e.owner_username
+    ? { name: e.owner_name || '', team: e.owner_team || '', user: e.owner_username || S.me.username }
+    : { name: S.local?.name || '', team: S.local?.team || '', user: S.me.username };
+  const ownerIsMe = owner.user === S.me.username;
+  const findCount = (e.problem_solved ? 1 : 0) + (t.discipline || []).length + (t.topics || []).length;
+  const extraCount = [e.description, (e.package_names || []).length, (e.depends_on || []).length, e.access_note].filter(Boolean).length;
+  const tenantOpts = [...shareable(), ...S.tenants.filter(x => (e.tenants || []).includes(x.id) && !shareable().includes(x))];
+
   main().innerHTML = `
-    <div class="page-head"><div><span class="kicker">${edit ? 'Edit entry' : fromAi ? 'AI draft: check it' : 'New entry'}</span><h1>${edit ? esc(e.name) : 'Catalog card'}</h1></div></div>
+    <div class="page-head"><div><span class="kicker">${edit ? 'Edit entry' : fromAi ? 'AI draft: check it' : 'New entry'}</span><h1>${edit ? esc(e.name) : 'Share your work'}</h1></div></div>
     ${similar.length ? `<div class="banner">${icon('alert')}<div><b>This looks similar to work that already exists</b>Worth a quick look, or a chat with the owner, before going further:
       <ul>${similar.slice(0, 4).map(h => `<li><a class="link" href="#/entry/${esc(h.entry.id)}" target="_blank">${esc(h.entry.name)}</a> by ${esc(h.entry.owner_name || h.entry.owner_username)}: ${esc(h.entry.summary)}</li>`).join('')}</ul></div></div>` : ''}
     ${fromAi && (e.ai?.questions_for_owner || []).length ? `<div class="banner info">${icon('sparkle')}<div><b>The AI wasn't sure about:</b><ul>${e.ai.questions_for_owner.map(q => `<li>${esc(q)}</li>`).join('')}</ul></div></div>` : ''}
-    <form class="form panel" id="entryForm">
-      <div class="field"><label for="f_name">Name</label><input class="input" id="f_name" required value="${esc(e.name)}"></div>
-      <div class="field"><label for="f_summary">One-line summary</label><input class="input" id="f_summary" maxlength="300" value="${esc(e.summary)}"><div class="hint">What problem it solves, in plain words. Shown on cards and in digests.</div></div>
-      <div class="field"><label for="f_problem">Problem it solves</label><input class="input" id="f_problem" value="${esc(e.problem_solved)}" placeholder="How would someone describe their need? This helps search."></div>
-      <div class="field"><label for="f_desc">Details</label><textarea class="input" id="f_desc">${esc(e.description)}</textarea></div>
-      <div class="two">
-        <div class="field"><label for="f_type">Type</label>${opt('type', t.type)}</div>
-        <div class="field"><label for="f_maturity">Maturity</label>${opt('maturity', t.maturity)}</div>
-      </div>
-      <div class="field"><label>Disciplines</label>${chips('discipline', t.discipline)}</div>
-      <div class="field"><label>Topics</label>${chips('topics', t.topics)}</div>
-      ${(e.suggested_tags || []).length ? `<div class="hint">Suggested tags not in the vocabulary yet: ${e.suggested_tags.map(esc).join(', ')}. Ask an admin to add them if they matter.</div>` : ''}
-      <div class="two">
-        <div class="field"><label for="f_owner_name">Owner name</label><input class="input" id="f_owner_name" value="${esc(e.owner_name)}"></div>
-        <div class="field"><label for="f_owner_team">Team</label><input class="input" id="f_owner_team" value="${esc(e.owner_team)}"></div>
-      </div>
-      <div class="two">
-        <div class="field"><label for="f_owner">Owner (username or email)</label><input class="input" id="f_owner" value="${esc(e.owner_username)}"></div>
-        <div class="field"><label for="f_gitlab">GitLab project</label><input class="input" id="f_gitlab" value="${esc(e.gitlab_project || '')}" placeholder="group/project"><div class="hint">Release tags on this project get summarised automatically.</div></div>
-      </div>
-      <div class="field"><label for="f_launch">Launch link</label><input class="input" id="f_launch" type="url" value="${esc(e.links?.launch || '')}" placeholder="https://… where people open or run it">
-        <div class="hint">The web app, notebook, dashboard or install page. Shows as a <b>Launch</b> button on the card.</div></div>
-      <div class="two">
-        <div class="field"><label for="f_repo">Repo link</label><input class="input" id="f_repo" type="url" value="${esc(e.links?.repo || '')}"></div>
-        <div class="field"><label for="f_docs">Docs / Confluence link</label><input class="input" id="f_docs" type="url" value="${esc(e.links?.docs || '')}"></div>
-      </div>
-      <div class="field"><label>More links</label>
-        <div id="moreLinks">${Object.entries(e.links || {}).filter(([k]) => !LINK_META[k]).map(([k, v]) => linkRow(k, v)).join('')}</div>
-        <button type="button" class="link small" id="addLink">${icon('plus')} Add a link</button>
-        <div class="hint">Training video, Teams channel, example data, anything else useful.</div></div>
-      <div class="two">
-        <div class="field"><label for="f_pkgs">Package names</label><input class="input" id="f_pkgs" value="${esc((e.package_names || []).join(', '))}"><div class="hint">pip/npm/conda names people install it by. Used to find who depends on it.</div></div>
-        <div class="field"><label for="f_deps">Built on (entry ids)</label><input class="input" id="f_deps" value="${esc((e.depends_on || []).join(', '))}"></div>
-      </div>
-      <fieldset class="field vis" id="visField"><legend>Who can see this?</legend>
+    <form class="form panel entry-form" id="entryForm" novalidate>
+
+      <section class="fsec"><h2><span class="num">1</span>What is it?</h2>
+        <div class="field"><label for="f_name">Name</label><input class="input" id="f_name" required value="${esc(e.name)}" placeholder="e.g. Wind tunnel CSV converter"></div>
+        <div class="field"><label for="f_summary">One line on what it does</label><input class="input" id="f_summary" maxlength="300" value="${esc(e.summary)}" placeholder="e.g. Converts tunnel CSV exports to the standard HDF5 layout">
+          <div class="hint">Shown on the card, in search results and in people's weekly digest.</div></div>
+        <div class="field"><label id="l_type">Type</label>${pick('type', t.type, TYPE_HELP)}<div class="hint" id="typeHelp">${esc(TYPE_HELP[t.type] || 'Pick the closest one.')}</div></div>
+        <div class="field"><label id="l_maturity">How ready is it?</label>${pick('maturity', t.maturity, MATURITY_HELP)}<div class="hint" id="matHelp">${esc(MATURITY_HELP[t.maturity] || 'So people know what they are getting.')}</div></div>
+      </section>
+
+      <section class="fsec"><h2><span class="num">2</span>Where can people get it?</h2>
+        <div class="src-opts">${SOURCES.map(([k, ic, name, sub]) => `<button type="button" class="src-opt" data-src="${k}" aria-pressed="${on.has(k)}">${icon(ic)}<b>${name}</b><small>${sub}</small></button>`).join('')}</div>
+        <div class="field" data-box="launch" ${on.has('launch') ? '' : 'hidden'}><label for="f_launch">Launch link</label><input class="input" id="f_launch" type="url" value="${esc(L.launch || '')}" placeholder="https://…"><div class="hint">Shows as a <b>Launch</b> button on the card.</div></div>
+        <div class="field" data-box="repo" ${on.has('repo') ? '' : 'hidden'}><label for="f_repo">GitLab repo</label><input class="input" id="f_repo" type="url" value="${esc(L.repo || '')}" placeholder="https://gitlab…/group/project">
+          <div class="hint" id="repoHint">${e.gitlab_project ? `Release tags on <b>${esc(e.gitlab_project)}</b> get summarised automatically.` : 'Paste the project page. New release tags then get summarised for you.'}</div></div>
+        <div class="field" data-box="docs" ${on.has('docs') ? '' : 'hidden'}><label for="f_docs">Docs link</label><input class="input" id="f_docs" type="url" value="${esc(L.docs || '')}" placeholder="https://confluence…"></div>
+        <div class="field" data-box="other" ${on.has('other') ? '' : 'hidden'}><label>Other links</label>
+          <div id="moreLinks">${(others.length ? others : [['', '']]).map(([k, v]) => linkRow(k, v)).join('')}</div>
+          <button type="button" class="link small" id="addLink">${icon('plus')} Add another</button></div>
+      </section>
+
+      <section class="fsec"><h2><span class="num">3</span>Who can see it?</h2>
         <div class="vis-opts">
-          <label class="vis-opt"><input type="radio" name="vis" value="common" ${e.visibility !== 'restricted' ? 'checked' : ''}><span>${icon('globe')}<b>Everyone</b><small>Common: the whole org can find and reuse it</small></span></label>
-          <label class="vis-opt ${canRestrict() ? '' : 'disabled'}"><input type="radio" name="vis" value="restricted" ${e.visibility === 'restricted' ? 'checked' : ''} ${canRestrict() ? '' : 'disabled'}><span>${icon('lock')}<b>Only certain teams</b><small>Restricted: hidden from everyone else, including search and the AI</small></span></label>
+          <label class="vis-opt"><input type="radio" name="vis" value="common" ${e.visibility !== 'restricted' ? 'checked' : ''}><span>${icon('globe')}<b>Everyone</b><small>The whole org can find and reuse it</small></span></label>
+          <label class="vis-opt ${canRestrict() ? '' : 'disabled'}"><input type="radio" name="vis" value="restricted" ${e.visibility === 'restricted' ? 'checked' : ''} ${canRestrict() ? '' : 'disabled'}><span>${icon('lock')}<b>Only certain teams</b><small>Hidden from everyone else, including search and the AI</small></span></label>
         </div>
         <div id="visTenants" ${e.visibility === 'restricted' ? '' : 'hidden'}>
-          ${(() => {
-            const opts = [...shareable(), ...S.tenants.filter(t => (e.tenants || []).includes(t.id) && !shareable().includes(t))];
-            return opts.length ? ['functional', 'program', 'group'].map(k => opts.filter(t => t.kind === k)).filter(g => g.length).map(g =>
-              `<div class="hint" style="margin:10px 0 4px">${esc(KIND[g[0].kind])}s</div><div class="tagpick">${g.map(t => `<button type="button" class="chip" data-tenant="${esc(t.id)}" aria-pressed="${(e.tenants || []).includes(t.id)}">${esc(t.name)}</button>`).join('')}</div>`).join('')
-              : '<div class="hint">You are not in any teams or programs yet, so only you (and admins) will see it.</div>';
-          })()}
+          ${tenantOpts.length ? ['functional', 'program', 'group'].map(k => tenantOpts.filter(x => x.kind === k)).filter(g => g.length).map(g =>
+            `<div class="hint" style="margin:10px 0 4px">${esc(KIND[g[0].kind])}s</div><div class="tagpick">${g.map(x => `<button type="button" class="chip" data-tenant="${esc(x.id)}" aria-pressed="${(e.tenants || []).includes(x.id)}">${esc(x.name)}</button>`).join('')}</div>`).join('')
+            : '<div class="hint">You are not in any teams or programs yet, so only you (and admins) will see it.</div>'}
           <div class="hint">Pick none to keep it to yourself. You can only share with teams you belong to.</div>
         </div>
-        ${canRestrict() ? '' : '<div class="hint">Restricting needs company sign-in (SSO). Ask your admin, or keep the card common and put sensitive details behind the access note.</div>'}
-      </fieldset>
-      <div class="field"><label for="f_access">Access note</label><input class="input" id="f_access" value="${esc(e.access_note || '')}" placeholder="e.g. Export controlled: summary only, ask owner for access"><div class="hint">Never paste controlled data into a card. Link to the system that enforces access instead.</div></div>
-      <div class="row">
+        ${canRestrict() ? '' : '<div class="hint">Restricting needs company sign-in (SSO).</div>'}
+        <div class="owner-line">${icon('users')}<span>Owner: <b id="ownerShow">${esc(owner.name || owner.user)}</b>${owner.team ? ` · <span id="ownerTeamShow">${esc(owner.team)}</span>` : ''}${ownerIsMe ? ' <span class="faint">(you)</span>' : ''}</span>
+          <button type="button" class="link small" id="ownerEdit">Change</button></div>
+        <div id="ownerBox" hidden>
+          <div class="two">
+            <div class="field"><label for="f_owner_name">Owner name</label><input class="input" id="f_owner_name" value="${esc(owner.name)}"></div>
+            <div class="field"><label for="f_owner_team">Their team</label><input class="input" id="f_owner_team" value="${esc(owner.team)}"></div>
+          </div>
+          <div class="field"><label for="f_owner">Their username or email</label><input class="input" id="f_owner" value="${esc(owner.user)}"><div class="hint">The person who answers questions and approves release notes.</div></div>
+        </div>
+      </section>
+
+      <details class="fsec more">
+        <summary><span><b>Help people find it</b> <span class="faint">optional${findCount ? ` · ${findCount} filled in${fromAi ? ' by AI' : ''}` : ''}</span></span><small>Better search matches, and the right people see it in their digest</small></summary>
+        <div class="field"><label for="f_problem">The problem it solves</label><input class="input" id="f_problem" value="${esc(e.problem_solved)}" placeholder="How would someone describe their need?"><div class="hint">Search matches people's own words against this.</div></div>
+        <div class="field"><label>Disciplines</label>${chips('discipline', t.discipline)}<div class="hint">People who follow these get it in their weekly digest.</div></div>
+        <div class="field"><label>Topics</label>${chips('topics', t.topics)}</div>
+        ${(e.suggested_tags || []).length ? `<div class="hint">Suggested tags not in the vocabulary yet: ${e.suggested_tags.map(esc).join(', ')}. Ask an admin to add them if they matter.</div>` : ''}
+      </details>
+
+      <details class="fsec more">
+        <summary><span><b>Extras</b> <span class="faint">optional${extraCount ? ` · ${extraCount} filled in` : ''}</span></span><small>More detail, and who to warn when it changes</small></summary>
+        <div class="field"><label for="f_desc">More detail</label><textarea class="input" id="f_desc" placeholder="How it works, limits, what it doesn't do">${esc(e.description)}</textarea></div>
+        <div class="two">
+          <div class="field"><label for="f_pkgs">Package names</label><input class="input" id="f_pkgs" value="${esc((e.package_names || []).join(', '))}" placeholder="e.g. wt-convert"><div class="hint">The pip/npm/conda name. Finds projects that use it, so they hear about breaking releases.</div></div>
+          <div class="field"><label for="f_deps">Built on</label><input class="input" id="f_deps" value="${esc((e.depends_on || []).join(', '))}" placeholder="e.g. aero-loads-lib"><div class="hint">Other Contrail entries this uses (their ids, comma separated).</div></div>
+        </div>
+        <div class="field"><label for="f_access">Access note</label><input class="input" id="f_access" value="${esc(e.access_note || '')}" placeholder="e.g. Export controlled: ask the owner for access"><div class="hint">Shown on the card. Never paste controlled data here; point to the system that controls access.</div></div>
+      </details>
+
+      <div class="row form-actions">
         ${edit ? '<button class="btn primary" type="submit" data-act="save">Save changes</button>'
           : '<button class="btn primary" type="submit" data-act="publish">Publish</button><button class="btn ghost" type="submit" data-act="draft">Save as draft</button>'}
         <span class="spacer"></span><a class="link" href="${edit ? '#/entry/' + esc(e.id) : '#/'}">Cancel</a>
       </div>
     </form>`;
-  $$('.tagpick .chip').forEach(c => c.addEventListener('click', () => c.setAttribute('aria-pressed', c.getAttribute('aria-pressed') !== 'true')));
+
+  const form = $('#entryForm');
+  $$('.tagpick .chip', form).forEach(c => c.addEventListener('click', () => c.setAttribute('aria-pressed', c.getAttribute('aria-pressed') !== 'true')));
+  const oneOf = cat => $(`.choice[data-one="${cat}"] [aria-checked="true"]`)?.dataset.v || null;
+  const setSource = (k, val) => {
+    $(`.src-opt[data-src="${k}"]`).setAttribute('aria-pressed', val);
+    const box = $(`[data-box="${k}"]`); box.hidden = !val;
+    return box;
+  };
+  $$('.choice .chip', form).forEach(c => c.addEventListener('click', () => {
+    const grp = c.parentElement;
+    $$('.chip', grp).forEach(x => x.setAttribute('aria-checked', x === c));
+    if (grp.dataset.one === 'type') {
+      $('#typeHelp').textContent = TYPE_HELP[c.dataset.v] || '';
+      if (!sourcesTouched) (TYPE_SOURCES[c.dataset.v] || []).forEach(k => setSource(k, true));
+    } else $('#matHelp').textContent = MATURITY_HELP[c.dataset.v] || '';
+    grp.closest('.field').classList.remove('missing');
+  }));
+  $$('.src-opt', form).forEach(b => b.addEventListener('click', () => {
+    sourcesTouched = true;
+    const box = setSource(b.dataset.src, b.getAttribute('aria-pressed') !== 'true');
+    if (!box.hidden) $('input', box)?.focus();
+  }));
+  $('#f_repo').addEventListener('input', ev => {
+    const m = ev.target.value.trim().match(/^https?:\/\/[^/]+\/(.+?)(?:\.git)?(?:\/-\/.*)?\/?$/);
+    if (!e.gitlab_project) $('#repoHint').innerHTML = m && m[1].includes('/') ? `Release tags on <b>${esc(m[1])}</b> will get summarised automatically.` : 'Paste the project page. New release tags then get summarised for you.';
+  });
+  form.addEventListener('input', ev => ev.target.closest('.field.missing')?.classList.remove('missing'));
   $('#addLink').addEventListener('click', () => { $('#moreLinks').insertAdjacentHTML('beforeend', linkRow('', '')); $('#moreLinks .link-row:last-child .lk').focus(); });
   $('#moreLinks').addEventListener('click', ev => { const b = ev.target.closest('[data-drop-link]'); if (b) b.closest('.link-row').outerHTML = ''; });
+  $('#ownerEdit').addEventListener('click', ev => { $('#ownerBox').hidden = false; ev.currentTarget.closest('.owner-line').hidden = true; $('#f_owner_name').focus(); });
   $$('input[name="vis"]').forEach(r => r.addEventListener('change', () => { $('#visTenants').hidden = $('input[name="vis"]:checked').value !== 'restricted'; }));
-  let act = 'publish';
+
+  let act = edit ? 'save' : 'publish';
   $$('#entryForm [data-act]').forEach(b => b.addEventListener('click', () => { act = b.dataset.act; }));
-  $('#entryForm').addEventListener('submit', ev => {
+  form.addEventListener('submit', ev => {
     ev.preventDefault();
     const picked = cat => $$(`.tagpick[data-cat="${cat}"] .chip[aria-pressed="true"]`).map(c => c.dataset.v);
     const list = id => $(id).value.split(',').map(x => x.trim()).filter(Boolean);
+    const val = id => $(id).value.trim();
+    const srcOn = k => $(`.src-opt[data-src="${k}"]`).getAttribute('aria-pressed') === 'true';
+    // Only what's needed to publish is checked here; everything else is optional.
+    const missing = [];
+    if (!val('#f_name')) missing.push(['#f_name', 'a name']);
+    if (act !== 'draft' && (!edit || e.status === 'published')) {
+      if (!val('#f_summary')) missing.push(['#f_summary', 'a one-line summary']);
+      if (!oneOf('type')) missing.push(['#l_type', 'a type']);
+      if (!oneOf('maturity')) missing.push(['#l_maturity', 'how ready it is']);
+    }
+    $$('.field.missing', form).forEach(f => f.classList.remove('missing'));
+    if (missing.length) {
+      missing.forEach(([sel]) => $(sel).closest('.field').classList.add('missing'));
+      $(missing[0][0]).closest('.field').scrollIntoView({ block: 'center', behavior: 'smooth' });
+      const words = missing.map(m => m[1]);
+      return toast(`Add ${words.length > 1 ? words.slice(0, -1).join(', ') + ' and ' + words.at(-1) : words[0]}${act === 'publish' ? ' to publish (or save a draft)' : ''}`, true);
+    }
     const body = {
-      name: $('#f_name').value.trim(), summary: $('#f_summary').value.trim(), problem_solved: $('#f_problem').value.trim(),
-      description: $('#f_desc').value.trim(), owner_name: $('#f_owner_name').value.trim(), owner_team: $('#f_owner_team').value.trim(),
-      owner_username: $('#f_owner').value.trim(), gitlab_project: $('#f_gitlab').value.trim() || null,
+      name: val('#f_name'), summary: val('#f_summary'), problem_solved: val('#f_problem'), description: val('#f_desc'),
+      owner_name: val('#f_owner_name') || S.local?.name || '', owner_team: val('#f_owner_team'), owner_username: val('#f_owner') || S.me.username,
       links: Object.fromEntries([
-        ['launch', $('#f_launch').value.trim()], ['repo', $('#f_repo').value.trim()], ['docs', $('#f_docs').value.trim()],
-        ...$$('#moreLinks .link-row').map(r => [$('.lk', r).value.trim(), $('.lv', r).value.trim()])].filter(([k, v]) => k && v)),
-      package_names: list('#f_pkgs'), depends_on: list('#f_deps'), access_note: $('#f_access').value.trim(),
+        ['launch', srcOn('launch') ? val('#f_launch') : ''], ['repo', srcOn('repo') ? val('#f_repo') : ''], ['docs', srcOn('docs') ? val('#f_docs') : ''],
+        ...(srcOn('other') ? $$('#moreLinks .link-row').map(r => [$('.lk', r).value.trim(), $('.lv', r).value.trim()]) : [])].filter(([k, v]) => k && v)),
+      package_names: list('#f_pkgs'), depends_on: list('#f_deps'), access_note: val('#f_access'),
       visibility: $('input[name="vis"]:checked')?.value || 'common',
       tenants: $('input[name="vis"]:checked')?.value === 'restricted' ? $$('[data-tenant][aria-pressed="true"]').map(c => c.dataset.tenant) : [],
-      tags: { type: $('#f_type').value || null, maturity: $('#f_maturity').value || null, discipline: picked('discipline'), topics: picked('topics') },
+      tags: { type: oneOf('type'), maturity: oneOf('maturity'), discipline: picked('discipline'), topics: picked('topics') },
     };
     busy(ev.submitter, async () => {
       if (S.local && body.owner_team && !S.local.team) { S.local.team = body.owner_team; LS.set('me', S.local); }
       let saved;
       if (edit) saved = await api('PATCH', `/entries/${e.id}`, body);
-      else saved = await post('/entries', { ...body, publish: act === 'publish', ai: e.ai || undefined, suggested_tags: e.suggested_tags || undefined, gitlab_project_id: e.gitlab_project_id || undefined });
+      else saved = await post('/entries', { ...body, publish: act === 'publish', gitlab_project: e.gitlab_project || undefined, ai: e.ai || undefined, suggested_tags: e.suggested_tags || undefined, gitlab_project_id: e.gitlab_project_id || undefined });
       toast(edit ? 'Saved' : act === 'publish' ? 'Published. Thanks for sharing!' : 'Draft saved');
       location.hash = '#/entry/' + saved.id; refreshInbox();
     });

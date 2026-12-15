@@ -44,6 +44,18 @@ def clean_links(links: dict[str, Any] | None) -> dict[str, str]:
     return out
 
 
+def gitlab_project_from_url(url: str) -> str:
+    """https://gitlab.example.com/aero/tools/wt-convert(.git)(/-/tree/main) -> aero/tools/wt-convert, on our GitLab only."""
+    from .settings import get_settings
+    base = get_settings().gitlab_url.rstrip("/")
+    url = (url or "").strip()
+    if not base or not url.lower().startswith(base.lower() + "/"):
+        return ""
+    path = url[len(base) + 1:].split("/-/")[0].split("?")[0].split("#")[0].strip("/")
+    path = path[:-4] if path.endswith(".git") else path
+    return path if "/" in path else ""
+
+
 class ServiceError(Exception):
     def __init__(self, status: int, message: str):
         super().__init__(message)
@@ -74,6 +86,12 @@ def apply_fields(s: Session, e: Entry, data: dict[str, Any], actor: str) -> list
         if getattr(e, key) != value:
             setattr(e, key, value)
             changed.append(key)
+    # No separate "GitLab project" field to fill in: a repo link on our GitLab is enough to track releases.
+    if not e.gitlab_project:
+        derived = gitlab_project_from_url((e.links or {}).get("repo", ""))
+        if derived:
+            e.gitlab_project = derived
+            changed.append("gitlab_project")
     # A person editing an AI-written field takes ownership of it.
     ai_meta = dict(e.ai or {})
     if ai_meta.get("fields"):

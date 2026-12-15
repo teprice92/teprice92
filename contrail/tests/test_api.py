@@ -168,3 +168,15 @@ def test_card_file_links_copied_without_ai():
     y = "name: X\nlaunch: https://tools.example.com/x\ndocs: https://wiki/x\nlinks:\n  dashboard: https://grafana/x\n  bad: javascript:x\n"
     assert card_file_links(y) == {"launch": "https://tools.example.com/x", "docs": "https://wiki/x", "dashboard": "https://grafana/x"}
     assert card_file_links("not: [valid") == {} and card_file_links("") == {}
+
+
+def test_gitlab_project_derived_from_repo_link(client):
+    r = client.post("/api/v1/entries", headers=OWNER, json={
+        "name": "Loads post", "links": {"repo": "https://gitlab.test/loads/tools/loads-post.git"}})
+    assert r.json()["gitlab_project"] == "loads/tools/loads-post"
+    r = client.post("/api/v1/entries", headers=OWNER, json={
+        "name": "Elsewhere code", "links": {"repo": "https://github.com/someone/thing"}})
+    assert not r.json().get("gitlab_project")
+    r = client.post("/api/v1/entries", headers=OWNER, json={
+        "name": "Tree link", "links": {"repo": "https://gitlab.test/aero/wt/-/tree/main?ref_type=heads"}})
+    assert r.json()["gitlab_project"] == "aero/wt"
