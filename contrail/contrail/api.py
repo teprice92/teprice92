@@ -315,7 +315,7 @@ def ai_draft(body: schemas.DraftRequest, s: Session = Depends(get_session), p: P
     if source:
         draft["gitlab_project"] = source.get("gitlab_project")
         draft["gitlab_project_id"] = source.get("gitlab_project_id")
-        draft["links"] = {"repo": source.get("web_url")}
+        draft["links"] = {"repo": source.get("web_url"), **(source.get("card_links") or {})}
         if source.get("visibility") == "private":
             # A private repo's card starts restricted: to the caller's teams if they have any, else owner-only.
             draft["visibility"], draft["tenants"] = "restricted", sorted(p.tenants)

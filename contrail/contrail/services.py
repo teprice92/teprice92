@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import datetime as dt
+import re
 from typing import Any
 
 from sqlalchemy import select
@@ -21,6 +22,26 @@ from .taxonomy import get_taxonomy
 EDITABLE = ("name", "summary", "description", "problem_solved", "inputs", "outputs", "owner_username", "owner_name",
             "owner_team", "links", "tags", "depends_on", "package_names", "gitlab_project", "access_note",
             "visibility", "tenants")
+
+
+LINK_ORDER = ("launch", "repo", "docs")  # well-known links; any other label is allowed too
+_LINK_KEY = re.compile(r"[^a-z0-9]+")
+
+
+def clean_links(links: dict[str, Any] | None) -> dict[str, str]:
+    """Labels become short slugs; URLs must be http(s) (no javascript:, file: etc). Empty ones are dropped."""
+    out: dict[str, str] = {}
+    for k, v in (links or {}).items():
+        key = _LINK_KEY.sub("-", str(k).strip().lower()).strip("-")[:40]
+        url = str(v or "").strip()
+        if not key or not url:
+            continue
+        if not re.match(r"^https?://[^\s]+$", url, re.I):
+            raise ServiceError(400, f"Link '{k}' must be a full http(s) address")
+        out[key] = url[:2000]
+    if len(out) > 20:
+        raise ServiceError(400, "At most 20 links per entry")
+    return out
 
 
 class ServiceError(Exception):
@@ -44,6 +65,8 @@ def apply_fields(s: Session, e: Entry, data: dict[str, Any], actor: str) -> list
         if key == "owner_username":
             from .security import normalise_user
             value = normalise_user(value)
+        if key == "links":
+            value = clean_links(value)
         if key == "tenants":
             value = sorted(set(value))
         if key == "depends_on":
@@ -130,7 +153,7 @@ def create_draft_from_project(s: Session, project: str, *, actor: str, owner: st
         return existing
     draft = ai.draft_card(llm, get_taxonomy(), material, context=f"GitLab project {meta['gitlab_project']}")
     data = {**draft, "gitlab_project": meta["gitlab_project"], "gitlab_project_id": meta["gitlab_project_id"],
-            "links": {"repo": meta.get("web_url")}, "owner_username": owner or (actor if not actor.startswith("api:") else "")}
+            "links": {"repo": meta.get("web_url"), **meta.get("card_links", {})}, "owner_username": owner or (actor if not actor.startswith("api:") else "")}
     e = create_entry(s, data, actor)
     if meta.get("last_activity_at"):
         try:

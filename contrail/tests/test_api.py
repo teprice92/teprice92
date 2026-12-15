@@ -148,3 +148,23 @@ def test_follows_and_digest(client, seeded):
     assert r.json()["tags"] == ["discipline:aerodynamics"]
     preview = client.get("/api/v1/me/digest-preview?days=30", headers=OTHER).json()
     assert any(i["title"].startswith("Wind tunnel CSV converter") for i in preview["items"])
+
+
+def test_links_launch_and_validation(client):
+    body = {"name": "Mesh viewer", "links": {"Launch": "https://tools.example.com/mesh", "repo": "https://gitlab.example.com/x",
+                                             "Teams channel": "https://teams.example.com/c/1", "empty": ""}}
+    r = client.post("/api/v1/entries", headers=OWNER, json=body)
+    assert r.status_code == 201, r.text
+    assert r.json()["links"] == {"launch": "https://tools.example.com/mesh", "repo": "https://gitlab.example.com/x",
+                                 "teams-channel": "https://teams.example.com/c/1"}
+    eid = r.json()["id"]
+    for bad in ("javascript:alert(1)", "file:///etc/passwd", "tools.example.com/no-scheme"):
+        assert client.patch(f"/api/v1/entries/{eid}", headers=OWNER, json={"links": {"launch": bad}}).status_code == 400, bad
+    assert client.get(f"/api/v1/entries/{eid}", headers=OWNER).json()["links"]["launch"] == "https://tools.example.com/mesh"
+
+
+def test_card_file_links_copied_without_ai():
+    from contrail.ai import card_file_links
+    y = "name: X\nlaunch: https://tools.example.com/x\ndocs: https://wiki/x\nlinks:\n  dashboard: https://grafana/x\n  bad: javascript:x\n"
+    assert card_file_links(y) == {"launch": "https://tools.example.com/x", "docs": "https://wiki/x", "dashboard": "https://grafana/x"}
+    assert card_file_links("not: [valid") == {} and card_file_links("") == {}

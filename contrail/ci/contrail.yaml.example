@@ -7,5 +7,8 @@ team: Aero Test
 maturity: multi-team            # experimental | team-use | multi-team | supported | deprecated
 discipline: [wind-tunnel, aerodynamics]
 package_names: [wt-convert]     # how others install/import it (finds who depends on it)
+launch: https://tools.example.com/wt-convert   # where people open or run it: web app, notebook, install page
 docs: https://confluence.example.com/display/AERO/wt-convert
+links:                          # any other links, shown with these labels
+  dashboard: https://grafana.example.com/d/wt-runs
 access_note: ""                 # e.g. "Export controlled: summary only"

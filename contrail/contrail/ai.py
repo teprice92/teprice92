@@ -17,6 +17,26 @@ README_NAMES = ("README.md", "README.rst", "README.txt", "README", "readme.md", 
 CARD_FILES = ("contrail.yaml", "contrail.yml", "catalog.yaml", "catalog.json")
 DEP_FILES = ("requirements.txt", "pyproject.toml", "setup.cfg", "package.json", "environment.yml", ".gitmodules",
              "CMakeLists.txt", "conanfile.txt", "vcpkg.json")
+def card_file_links(text: str) -> dict[str, str]:
+    """Links an owner put in contrail.yaml (launch/docs/repo, or a links: map). Copied as-is, never via the AI."""
+    if not text.strip():
+        return {}
+    try:
+        import yaml
+        data = yaml.safe_load(text)
+    except Exception:  # noqa: BLE001 - a broken card file just means no links
+        try:
+            data = json.loads(text)
+        except ValueError:
+            return {}
+    if not isinstance(data, dict):
+        return {}
+    links = {k: data[k] for k in ("launch", "docs", "repo") if isinstance(data.get(k), str)}
+    if isinstance(data.get("links"), dict):
+        links.update({str(k): v for k, v in data["links"].items() if isinstance(v, str)})
+    return {k: v.strip() for k, v in links.items() if v.strip().lower().startswith(("http://", "https://"))}
+
+
 AI_FIELDS = ("name", "summary", "description", "problem_solved", "inputs", "outputs", "tags")
 
 
@@ -75,6 +95,7 @@ Default branch: {ref}   Last activity: {p.get('last_activity_at', '')}   Stars: 
 ## Recent commits
 {commit_lines or '(none)'}
 """
+    card_links = card_file_links(existing_card)
     if existing_card:
         material += f"\n## Existing catalog card in repo (owner-written; prefer its facts)\n{_clip(existing_card, 4000)}\n"
     meta = {
@@ -84,6 +105,7 @@ Default branch: {ref}   Last activity: {p.get('last_activity_at', '')}   Stars: 
         "default_branch": ref,
         "last_activity_at": p.get("last_activity_at"),
         "visibility": p.get("visibility"),
+        "card_links": card_links,
         "creator_id": p.get("creator_id"),
         "namespace": (p.get("namespace") or {}).get("full_path"),
     }

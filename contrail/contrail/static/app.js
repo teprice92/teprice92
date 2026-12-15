@@ -23,6 +23,9 @@ const ICONS = {
   git: '<circle cx="6" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="12" r="3"/><path d="M6 9v6M9 6h3a3 3 0 0 1 3 3v0"/>',
   lock: '<rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/>',
   globe: '<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/>',
+  launch: '<path d="M7 17 17 7M8 7h9v9"/>',
+  book: '<path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20V3H6.5A2.5 2.5 0 0 0 4 5.5z"/><path d="M4 19.5A2.5 2.5 0 0 0 6.5 22H20v-5"/>',
+  x: '<path d="M18 6 6 18M6 6l12 12"/>',
   alert: '<path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0zM12 9v4M12 17h.01"/>',
 };
 const icon = (n, cls = '') => `<svg class="ic ${cls}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[n] || ''}</svg>`;
@@ -112,16 +115,30 @@ function tagsHtml(t = {}) {
 const matHtml = m => m ? `<span class="mat mat-${esc(m)}">${esc(label(m))}</span>` : '';
 const riskHtml = (r, units) => `<span class="pill risk-${esc(r)}">${r === 'high' ? icon('alert') : ''}${esc(r)} risk${units ? ' · units/frames' : ''}</span>`;
 
+/* Links: http(s) only (the API enforces this too). launch, repo and docs first, then any others. */
+const safeUrl = u => /^https?:\/\//i.test(String(u || '')) ? String(u) : '';
+const LINK_META = { launch: ['launch', 'Launch'], repo: ['git', 'Repo'], docs: ['book', 'Docs'] };
+const linkRank = k => (k in LINK_META ? Object.keys(LINK_META).indexOf(k) : 9);
+const linkList = e => Object.entries(e.links || {}).filter(([, v]) => safeUrl(v)).sort(([a], [b]) => linkRank(a) - linkRank(b));
+const linkLabel = k => LINK_META[k]?.[1] || label(k).replace(/^\w/, c => c.toUpperCase());
+const hostOf = u => { try { return new URL(u).host; } catch { return 'Open'; } };
+function quickLinks(e) {
+  const ls = linkList(e).filter(([k]) => LINK_META[k]);
+  if (!ls.length) return '';
+  return `<div class="quick">${ls.map(([k, v]) => `<a class="ql ${k === 'launch' ? 'ql-launch' : ''}" href="${esc(safeUrl(v))}" target="_blank" rel="noopener" title="${esc(linkLabel(k))}: ${esc(v)}" aria-label="${esc(linkLabel(k))}: ${esc(e.name)} (opens in a new tab)">${icon(LINK_META[k][0])}${k === 'launch' ? '<span>Launch</span>' : ''}</a>`).join('')}</div>`;
+}
+
 function card(e) {
   const rel = e.latest_release;
-  return `<a class="card" href="#/entry/${esc(e.id)}">
+  /* The tile is an <article>; the title link stretches over it so the quick links can sit on top (no nested <a>). */
+  return `<article class="card">
     <div class="row">${matHtml(e.tags?.maturity)}${e.status === 'draft' ? '<span class="pill status-draft">draft</span>' : ''}${lockHtml(e)}<span class="spacer"></span>${rel ? `<span class="faint small">${esc(rel.tag)}</span>` : ''}</div>
-    <h3>${esc(e.name)}</h3>
+    <h3><a class="stretch" href="#/entry/${esc(e.id)}">${esc(e.name)}</a></h3>
     <p>${esc(e.summary)}</p>
     ${tagsHtml(e.tags)}
     <div class="meta"><span>${esc(e.owner_name || e.owner_username || 'unowned')}${e.owner_team ? ' · ' + esc(e.owner_team) : ''}</span>
-    ${e.usage_count ? `<span class="spacer"></span><span title="People who said they use this">${icon('users')} ${e.usage_count}</span>` : ''}</div>
-  </a>`;
+    <span class="spacer"></span>${e.usage_count ? `<span title="People who said they use this">${icon('users')} ${e.usage_count}</span>` : ''}${quickLinks(e)}</div>
+  </article>`;
 }
 
 function setTab(name) {
@@ -217,7 +234,8 @@ async function viewEntry(id) {
   const iUse = deps.users.some(u => u.username === S.me?.username);
   const following = follows?.entries?.includes(e.id);
   const aiPending = e.ai?.drafted && !e.ai?.confirmed_by;
-  const links = Object.entries(e.links || {}).filter(([, v]) => v);
+  const links = linkList(e);
+  const launch = safeUrl(e.links?.launch);
   main().innerHTML = `
     ${aiPending && e.can_edit ? `<div class="banner info">${icon('sparkle')}<div><b>Drafted by AI. Is it right?</b>
       Check the details, fix anything that's off, then publish so others can find it.
@@ -233,6 +251,7 @@ async function viewEntry(id) {
           ${tagsHtml(e.tags)}
         </div></div>
         <div class="row" style="margin:18px 0 6px">
+          ${launch ? `<a class="btn primary" href="${esc(launch)}" target="_blank" rel="noopener">${icon('launch')}<span>Launch</span></a>` : ''}
           ${e.status === 'published' ? `<button class="btn ${iUse ? 'on' : 'ghost'}" id="useBtn">${icon(iUse ? 'check' : 'users')}<span>${iUse ? 'You use this' : 'I use this'}</span></button>
           <button class="btn ${following ? 'on' : 'ghost'}" id="followBtn">${icon('bell')}<span>${following ? 'Following releases' : 'Follow releases'}</span></button>` : ''}
           ${e.can_edit ? `<a class="btn ghost" href="#/add?edit=${esc(e.id)}">Edit</a>
@@ -256,7 +275,7 @@ async function viewEntry(id) {
           <dt>Visible to</dt><dd>${e.visibility === 'restricted' ? lockHtml(e) : `<span class="pill common">${icon('globe')}Everyone</span>`}</dd>
           ${e.latest_release ? `<dt>Latest</dt><dd><a class="link" href="#/release/${e.latest_release.release_id}">${esc(e.latest_release.tag)}</a> <span class="faint small">${esc(e.latest_release.date || '')}</span></dd>` : ''}
           ${e.gitlab_project ? `<dt>GitLab</dt><dd>${esc(e.gitlab_project)}</dd>` : ''}
-          ${links.map(([k, v]) => `<dt>${esc(label(k))}</dt><dd><a class="link" href="${esc(v)}" target="_blank" rel="noopener">Open ↗</a></dd>`).join('')}
+          ${links.map(([k, v]) => `<dt>${esc(linkLabel(k))}</dt><dd><a class="link" href="${esc(safeUrl(v))}" target="_blank" rel="noopener" title="${esc(v)}">${esc(hostOf(v))} ↗</a></dd>`).join('')}
           <dt>Used by</dt><dd>${e.usage_count} ${e.usage_count === 1 ? 'person' : 'people'}${e.usage_teams ? `, ${e.usage_teams} teams` : ''}</dd>
           <dt>Updated</dt><dd>${ago(e.updated_at)}</dd>
         </dl>
@@ -385,6 +404,9 @@ async function viewAdd(params) {
   }));
 }
 
+const linkRow = (k, v) => `<div class="link-row"><input class="input lk" aria-label="Link label" placeholder="Label, e.g. dashboard" value="${esc(k)}">
+  <input class="input lv" type="url" aria-label="Link address" placeholder="https://…" value="${esc(v)}"><button type="button" class="icon-btn" data-drop-link aria-label="Take this link off">${icon('x')}</button></div>`;
+
 function renderForm(e, { edit = false, similar = [], fromAi = false } = {}) {
   const tax = S.tax, t = e.tags || {};
   const chips = (cat, sel) => `<div class="tagpick" data-cat="${cat}">${tax[cat].map(v => `<button type="button" class="chip" aria-pressed="${(sel || []).includes(v)}" data-v="${v}">${label(v)}</button>`).join('')}</div>`;
@@ -414,10 +436,16 @@ function renderForm(e, { edit = false, similar = [], fromAi = false } = {}) {
         <div class="field"><label for="f_owner">Owner (username or email)</label><input class="input" id="f_owner" value="${esc(e.owner_username)}"></div>
         <div class="field"><label for="f_gitlab">GitLab project</label><input class="input" id="f_gitlab" value="${esc(e.gitlab_project || '')}" placeholder="group/project"><div class="hint">Release tags on this project get summarised automatically.</div></div>
       </div>
+      <div class="field"><label for="f_launch">Launch link</label><input class="input" id="f_launch" type="url" value="${esc(e.links?.launch || '')}" placeholder="https://… where people open or run it">
+        <div class="hint">The web app, notebook, dashboard or install page. Shows as a <b>Launch</b> button on the card.</div></div>
       <div class="two">
-        <div class="field"><label for="f_repo">Repo link</label><input class="input" id="f_repo" value="${esc(e.links?.repo || '')}"></div>
-        <div class="field"><label for="f_docs">Docs / Confluence link</label><input class="input" id="f_docs" value="${esc(e.links?.docs || '')}"></div>
+        <div class="field"><label for="f_repo">Repo link</label><input class="input" id="f_repo" type="url" value="${esc(e.links?.repo || '')}"></div>
+        <div class="field"><label for="f_docs">Docs / Confluence link</label><input class="input" id="f_docs" type="url" value="${esc(e.links?.docs || '')}"></div>
       </div>
+      <div class="field"><label>More links</label>
+        <div id="moreLinks">${Object.entries(e.links || {}).filter(([k]) => !LINK_META[k]).map(([k, v]) => linkRow(k, v)).join('')}</div>
+        <button type="button" class="link small" id="addLink">${icon('plus')} Add a link</button>
+        <div class="hint">Training video, Teams channel, example data, anything else useful.</div></div>
       <div class="two">
         <div class="field"><label for="f_pkgs">Package names</label><input class="input" id="f_pkgs" value="${esc((e.package_names || []).join(', '))}"><div class="hint">pip/npm/conda names people install it by. Used to find who depends on it.</div></div>
         <div class="field"><label for="f_deps">Built on (entry ids)</label><input class="input" id="f_deps" value="${esc((e.depends_on || []).join(', '))}"></div>
@@ -446,6 +474,8 @@ function renderForm(e, { edit = false, similar = [], fromAi = false } = {}) {
       </div>
     </form>`;
   $$('.tagpick .chip').forEach(c => c.addEventListener('click', () => c.setAttribute('aria-pressed', c.getAttribute('aria-pressed') !== 'true')));
+  $('#addLink').addEventListener('click', () => { $('#moreLinks').insertAdjacentHTML('beforeend', linkRow('', '')); $('#moreLinks .link-row:last-child .lk').focus(); });
+  $('#moreLinks').addEventListener('click', ev => { const b = ev.target.closest('[data-drop-link]'); if (b) b.closest('.link-row').outerHTML = ''; });
   $$('input[name="vis"]').forEach(r => r.addEventListener('change', () => { $('#visTenants').hidden = $('input[name="vis"]:checked').value !== 'restricted'; }));
   let act = 'publish';
   $$('#entryForm [data-act]').forEach(b => b.addEventListener('click', () => { act = b.dataset.act; }));
@@ -457,7 +487,9 @@ function renderForm(e, { edit = false, similar = [], fromAi = false } = {}) {
       name: $('#f_name').value.trim(), summary: $('#f_summary').value.trim(), problem_solved: $('#f_problem').value.trim(),
       description: $('#f_desc').value.trim(), owner_name: $('#f_owner_name').value.trim(), owner_team: $('#f_owner_team').value.trim(),
       owner_username: $('#f_owner').value.trim(), gitlab_project: $('#f_gitlab').value.trim() || null,
-      links: { ...(e.links || {}), repo: $('#f_repo').value.trim(), docs: $('#f_docs').value.trim() },
+      links: Object.fromEntries([
+        ['launch', $('#f_launch').value.trim()], ['repo', $('#f_repo').value.trim()], ['docs', $('#f_docs').value.trim()],
+        ...$$('#moreLinks .link-row').map(r => [$('.lk', r).value.trim(), $('.lv', r).value.trim()])].filter(([k, v]) => k && v)),
       package_names: list('#f_pkgs'), depends_on: list('#f_deps'), access_note: $('#f_access').value.trim(),
       visibility: $('input[name="vis"]:checked')?.value || 'common',
       tenants: $('input[name="vis"]:checked')?.value === 'restricted' ? $$('[data-tenant][aria-pressed="true"]').map(c => c.dataset.tenant) : [],

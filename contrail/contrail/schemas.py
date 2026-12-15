@@ -24,7 +24,11 @@ class EntryBase(BaseModel):
     owner_username: Optional[str] = None
     owner_name: Optional[str] = None
     owner_team: Optional[str] = None
-    links: Optional[dict[str, str]] = Field(None, examples=[{"repo": "https://gitlab.example.com/aero/wt-convert"}])
+    links: Optional[dict[str, str]] = Field(
+        None, description="Label → http(s) URL. Well-known labels: `launch` (open or run the tool), `repo`, `docs`; "
+                          "any other label is shown as-is.",
+        examples=[{"launch": "https://tools.example.com/wt-convert", "repo": "https://gitlab.example.com/aero/wt-convert",
+                   "docs": "https://confluence.example.com/display/AERO/wt-convert"}])
     tags: Optional[Tags] = None
     depends_on: Optional[list[str]] = None
     visibility: Optional[Literal["common", "restricted"]] = Field(
