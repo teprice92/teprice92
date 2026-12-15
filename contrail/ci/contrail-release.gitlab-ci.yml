@@ -1,0 +1,27 @@
+# Contrail release hook for projects that can't use a GitLab webhook.
+#
+# In your project's .gitlab-ci.yml:
+#   include:
+#     - project: 'tools/toolset'           # wherever this repo lives in your GitLab
+#       file: 'contrail/ci/contrail-release.gitlab-ci.yml'
+#
+# Set CI/CD variables (group level is easiest): CONTRAIL_URL (e.g. https://tools.example.com/contrail)
+# and CONTRAIL_API_KEY (masked; create with `contrail api-key create ci --scopes read,write`).
+#
+# Webhooks are better when you can add them (Settings > Webhooks > Tag push events,
+# URL $CONTRAIL_URL/api/v1/webhooks/gitlab, secret = GITLAB_WEBHOOK_SECRET): no CI minutes
+# and nothing to add to each repo.
+
+contrail:release:
+  stage: .post
+  image: ${CONTRAIL_CI_IMAGE:-curlimages/curl:8.11.1}
+  rules:
+    - if: '$CI_COMMIT_TAG =~ /^v?\d+\.\d+(\.\d+)?([-+][0-9A-Za-z.\-]+)?$/ && $CONTRAIL_URL && $CONTRAIL_API_KEY'
+  variables:
+    GIT_STRATEGY: none
+  script:
+    - >
+      curl --fail-with-body --silent --show-error -X POST "$CONTRAIL_URL/api/v1/releases"
+      -H "Authorization: Bearer $CONTRAIL_API_KEY" -H "Content-Type: application/json"
+      -d "{\"project\": \"$CI_PROJECT_PATH\", \"tag\": \"$CI_COMMIT_TAG\"}"
+  allow_failure: true    # never block a release on the catalog

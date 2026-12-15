@@ -1,0 +1,11 @@
+# Optional: drop a contrail.yaml in a repo's root. When Contrail drafts a card for the repo,
+# facts here win over what the AI infers. Everything is optional.
+name: Wind tunnel CSV converter
+summary: Converts raw wind tunnel CSV exports into the standard HDF5 run layout.
+owner: jsmith
+team: Aero Test
+maturity: multi-team            # experimental | team-use | multi-team | supported | deprecated
+discipline: [wind-tunnel, aerodynamics]
+package_names: [wt-convert]     # how others install/import it (finds who depends on it)
+docs: https://confluence.example.com/display/AERO/wt-convert
+access_note: ""                 # e.g. "Export controlled: summary only"

@@ -11,6 +11,12 @@
   "staffing_alert": 3,
   "data_dir": "data",
 
+  "groups": {
+    "_comment": "Functional teams and program teams for the Group picker. source 'auto' reads Contrail's team/program directory when both apps run together; 'list' works on its own (members are emails or usernames).",
+    "source": "auto",
+    "list": []
+  },
+
   "permissions": {
     "anyone_can_edit": false,
     "admins": [],

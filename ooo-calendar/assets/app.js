@@ -119,6 +119,7 @@ const S = {
   days: {}, years: new Set(), reqs: new Map(), contacts: [],
   hidden: new Set(LS.get('hiddenTypes', [])), mine: LS.get('mineOnly', false), person: null,
   teamAll: LS.get('teamAll', false), listPast: false,
+  groups: [], group: LS.get('group', ''),
   adminReady: false, adminNeedsKey: false,
 };
 
@@ -183,8 +184,52 @@ const dot = t => `<i class="tdot" style="--c:${t.color}"></i>`;
 const counts = r => typeOf(r.type).counts_as_time_off !== false;
 const isMine = r => !!S.me?.email && (r.email.toLowerCase() === S.me.email.toLowerCase());
 const canEdit = r => S.cfg.anyone_can_edit || S.isAdmin || (S.me?.email && [r.email, r.created_by].some(e => (e || '').toLowerCase() === S.me.email.toLowerCase()));
+/* ------------------------------------------------------------------ groups (functional teams + programs) */
+const GROUP_KINDS = [['functional', 'Functional teams'], ['program', 'Programs'], ['group', 'Groups']];
+const groupOf = id => S.groups.find(g => g.id === id);
+const inGroup = email => { const g = groupOf(S.group); return !g || g.members.includes(email.toLowerCase()); };
+async function loadGroups() {
+  const cfg = S.cfg.groups || { source: '', list: [] };
+  const byId = new Map(cfg.list.map(g => [g.id, g]));
+  let src = cfg.source;
+  if (src === 'auto') { // when served alongside Contrail, use its team/program directory
+    try {
+      const apps = await (await fetch('/toolset/apps.json', { cache: 'no-cache' })).json();
+      const c = (apps.apps || []).find(a => a.id === 'contrail');
+      src = c ? `${c.url.replace(/\/$/, '')}/api/v1/tenants?members=true` : '';
+    } catch { src = ''; }
+  }
+  if (src) {
+    try {
+      const headers = { 'X-Requested-With': 'ooo' };
+      if (S.me?.email) headers['X-OOO-User'] = S.me.email;
+      const res = await fetch(src, { headers, credentials: 'same-origin' });
+      if (res.ok) for (const t of await res.json()) {
+        if (!Array.isArray(t.members)) continue; // private member list: not shown
+        byId.set(t.id, { id: t.id, name: t.name, kind: t.kind || 'group', mine: !!t.is_member,
+          members: t.members.map(m => String(m.username || m).toLowerCase()) });
+      }
+    } catch { /* directory unavailable: config groups still work */ }
+  }
+  const me = S.me?.email?.toLowerCase();
+  S.groups = [...byId.values()].map(g => ({ ...g, mine: g.mine || (!!me && g.members.includes(me)) }))
+    .sort((a, b) => b.mine - a.mine || a.name.localeCompare(b.name));
+  if (S.group && !groupOf(S.group)) { S.group = ''; LS.set('group', ''); }
+}
+function groupPicker() {
+  if (!S.groups.length) return '';
+  const opt = g => `<option value="${esc(g.id)}" ${g.id === S.group ? 'selected' : ''}>${esc(g.name)}${g.mine ? ' ★' : ''}</option>`;
+  return `<label class="group-pick">${icon('team')}<select id="groupSel" aria-label="Show a team or program">
+    <option value="">Everyone</option>
+    ${GROUP_KINDS.map(([k, label]) => [label, S.groups.filter(g => g.kind === k)]).filter(([, gs]) => gs.length)
+      .map(([label, gs]) => `<optgroup label="${label}">${gs.map(opt).join('')}</optgroup>`).join('')}
+  </select></label>`;
+}
+function setGroup(id) { S.group = id; LS.set('group', id); render(); }
+
 function visible(r) {
   if (S.hidden.has(r.type)) return false;
+  if (S.group && !inGroup(r.email)) return false;
   if (S.mine && !isMine(r)) return false;
   if (S.person && r.email.toLowerCase() !== S.person) return false;
   return true;
@@ -319,7 +364,7 @@ async function render() {
   $('#rangeTitle').textContent = titleText();
   $$('#viewSwitch button').forEach(btn => btn.setAttribute('aria-selected', String(btn.dataset.view === S.view)));
   document.body.dataset.view = S.view;
-  $('#kicker').textContent = `${S.cfg.org_name || 'Team'} · ${(VIEWS.find(v => v.id === S.view) || PAGES[S.view]).label}`;
+  $('#kicker').textContent = `${groupOf(S.group)?.name || S.cfg.org_name || 'Team'} · ${(VIEWS.find(v => v.id === S.view) || PAGES[S.view]).label}`;
   history.replaceState(null, '', isPage(S.view) ? `#/${S.view}` : `#/${S.view}/${D.iso(S.cursor)}`);
   if (isPage(S.view)) {
     $('#rangeTitle').textContent = PAGES[S.view].label;
@@ -351,6 +396,7 @@ function renderView() {
   $('#viewHint').innerHTML = hideHints ? '' : `<span>${HINTS[S.view]}</span><button class="link" id="hideHints">Got it</button>`;
   const chips = [];
   if (S.person) chips.push(`<button class="filter-chip" data-clear="person">${avatar(nameFor(S.person), S.person, 'xs')}Only ${esc(nameFor(S.person) || S.person)} ${icon('x')}</button>`);
+  if (groupOf(S.group)) chips.push(`<button class="filter-chip" data-clear="group">${icon('team')}${esc(groupOf(S.group).name)} ${icon('x')}</button>`);
   if (S.mine) chips.push(`<button class="filter-chip" data-clear="mine">Only my time off ${icon('x')}</button>`);
   if (S.hidden.size) chips.push(`<button class="filter-chip" data-clear="types">${S.hidden.size} type${S.hidden.size > 1 ? 's' : ''} hidden ${icon('x')}</button>`);
   if (chips.length) $('#viewHint').innerHTML = `${icon('filter')}<span class="filter-chips">${chips.join('')}</span>`;
@@ -481,9 +527,13 @@ function renderTeam(el) {
   const n = D.diff(a, b) + 1;
   const reqs = between(from, to);
   const people = new Map();
-  if (S.me?.email && !S.person) people.set(S.me.email.toLowerCase(), S.me.name || S.me.email);
-  if (S.teamAll && !S.person && !S.mine) {
-    for (const r of S.reqs.values()) people.set(r.email.toLowerCase(), r.name);
+  const grp = groupOf(S.group);
+  if (S.me?.email && !S.person && inGroup(S.me.email)) people.set(S.me.email.toLowerCase(), S.me.name || S.me.email);
+  if (grp && !S.person && !S.mine) {
+    // A team or program: show the whole roster, so you can see who is in as well as who is out.
+    for (const m of grp.members) people.set(m, nameFor(m) || m.replace(/@.*/, '').replace(/[._-]+/g, ' ').replace(/\b\w/g, c => c.toUpperCase()));
+  } else if (S.teamAll && !S.person && !S.mine) {
+    for (const r of S.reqs.values()) if (inGroup(r.email)) people.set(r.email.toLowerCase(), r.name);
   }
   for (const r of reqs) people.set(r.email.toLowerCase(), r.name);
   if (S.mine) for (const k of [...people.keys()]) if (k !== S.me?.email?.toLowerCase()) people.delete(k);
@@ -493,7 +543,10 @@ function renderTeam(el) {
   const maxOut = Math.max(1, ...Object.values(outs).map(s => s.size));
   const cols = `grid-template-columns: var(--name-w) repeat(${n}, minmax(var(--cell-w), 1fr))`;
 
-  let html = `<div class="team-tools"><label class="toggle sm"><input type="checkbox" id="teamAll" ${S.teamAll ? 'checked' : ''}><span class="track"></span><span>Show everyone, even if they're in all month</span></label></div>
+  const inNow = grp ? grp.members.length - (outs[todayIso()]?.size || 0) : 0;
+  let html = `<div class="team-tools">${groupPicker()}
+    ${grp ? `<span class="muted small">${grp.members.length} people · ${esc(GROUP_KINDS.find(k => k[0] === grp.kind)?.[1].replace(/s$/, '') || 'Group')}${D.diff(a, D.today()) >= 0 && D.diff(D.today(), b) >= 0 ? ` · ${inNow} in today` : ''}</span>`
+      : `<label class="toggle sm"><input type="checkbox" id="teamAll" ${S.teamAll ? 'checked' : ''}><span class="track"></span><span>Show everyone, even if they're in all month</span></label>`}</div>
   <div class="team-scroll"><div class="team" style="--days:${n}">
     <div class="trow thead" style="${cols}"><div class="tname">${esc(D.fmt(a, { month: 'long' }))}</div>`;
   for (let i = 0; i < n; i++) {
@@ -608,7 +661,7 @@ let miniCursor = null;
 function renderSidebar() {
   renderMini();
   const t = todayIso();
-  const outNow = between(t, t, true).filter(r => counts(r) && !S.hidden.has(r.type));
+  const outNow = between(t, t, true).filter(r => counts(r) && !S.hidden.has(r.type) && inGroup(r.email));
   const backDay = r => (r.half_end && r.end === t ? t : nextWorkday(r.end));
   const free = !isWorkday(t);
   $('#outToday').innerHTML = `<div class="cover-art" aria-hidden="true"></div>
@@ -621,7 +674,7 @@ function renderSidebar() {
     </div>`;
 
   const soonEnd = D.iso(D.add(D.today(), 21));
-  const soon = between(D.iso(D.add(D.today(), 1)), soonEnd, true).filter(r => r.start > t && !S.hidden.has(r.type)).slice(0, 6);
+  const soon = between(D.iso(D.add(D.today(), 1)), soonEnd, true).filter(r => r.start > t && !S.hidden.has(r.type) && inGroup(r.email)).slice(0, 6);
   const nextHol = Object.entries(S.days).filter(([iso, tags]) => iso > t && tags.some(isHolidayTag)).sort()[0];
   $('#upcoming').innerHTML = `<h3>Coming up</h3>` + (soon.length
     ? `<ul class="people">${soon.map(r => `<li><button data-req="${r.id}">${avatar(r.name, r.email)}<span><b>${esc(r.name)}</b><span>${dot(typeOf(r.type))}${esc(rangeText(r, { month: 'short', day: 'numeric' }))}</span></span></button></li>`).join('')}</ul>`
@@ -647,7 +700,8 @@ function renderSidebar() {
   }
 
   const types = S.cfg.types;
-  $('#legend').innerHTML = `<h3>Types &amp; filters</h3>
+  $('#legend').innerHTML = `${S.groups.length ? `<h3>Team or program</h3><div class="side-group">${groupPicker().replace('id="groupSel"', 'id="groupSelSide"')}</div>` : ''}
+    <h3 class="${S.groups.length ? 'mt' : ''}">Types &amp; filters</h3>
     <div class="type-filters">${types.map(ty => `<label class="tf" style="--c:${ty.color}"><input type="checkbox" data-type-toggle="${ty.id}" ${S.hidden.has(ty.id) ? '' : 'checked'}><span class="sw"></span>${dot(ty)}${esc(ty.label)}</label>`).join('')}</div>
     <label class="toggle sm"><input type="checkbox" id="mineOnly" ${S.mine ? 'checked' : ''}><span class="track"></span><span>Only my time off</span></label>
     <h3 class="mt">Shading</h3>
@@ -1203,6 +1257,8 @@ function paletteSearch(fromRemote = false) {
     { label: 'Edit my profile', sub: S.me?.email || '', icon: 'user', run: () => openProfile() },
     { label: 'Keyboard shortcuts', sub: '?', icon: 'keyboard', run: () => $('#helpDialog').showModal() },
     { label: S.mine ? 'Show everyone' : 'Show only my time off', sub: 'filter', icon: 'filter', run: () => { S.mine = !S.mine; LS.set('mineOnly', S.mine); renderView(); renderSidebar(); } },
+    ...S.groups.map(g => ({ label: `Show ${g.name}`, sub: GROUP_KINDS.find(k => k[0] === g.kind)?.[1].replace(/s$/, '').toLowerCase() || 'group', icon: 'team', run: () => setGroup(g.id), kw: 'team program group ' + g.id })),
+    ...(S.group ? [{ label: 'Show everyone', sub: 'clear team/program', icon: 'team', run: () => setGroup('') }] : []),
     ...THEMES.map(t => ({ label: `Theme: ${t.name}`, sub: 'theme', icon: 'palette', run: () => applyTheme(t.id), kw: 'theme ' + t.id })),
   ];
   const dq = q && parseDateQuery(q);
@@ -1757,6 +1813,7 @@ function bind() {
       const k = el.dataset.clear;
       if (k === 'person') S.person = null;
       if (k === 'mine') { S.mine = false; LS.set('mineOnly', false); }
+      if (k === 'group') { S.group = ''; LS.set('group', ''); }
       if (k === 'types') { S.hidden.clear(); LS.set('hiddenTypes', []); }
       renderView(); return renderSidebar();
     }
@@ -1774,6 +1831,7 @@ function bind() {
       t.checked ? S.hidden.delete(t.dataset.typeToggle) : S.hidden.add(t.dataset.typeToggle);
       LS.set('hiddenTypes', [...S.hidden]); renderView(); renderSidebar();
     } else if (t.id === 'mineOnly') { S.mine = t.checked; LS.set('mineOnly', S.mine); renderView(); }
+    else if (t.id === 'groupSel' || t.id === 'groupSelSide') setGroup(t.value);
     else if (t.id === 'teamAll') { S.teamAll = t.checked; LS.set('teamAll', S.teamAll); renderView(); }
     else if (t.id === 'listPast') {
       S.listPast = t.checked;
@@ -1922,6 +1980,7 @@ async function init() {
   renderProfileBtn();
   if (!readHash()) S.view = LS.get('defaultView', innerWidth < 720 ? 'list' : 'month');
   if (S.view === 'admin' && !S.isAdmin) S.view = 'month';
+  await loadGroups();
   await render();
   loadContacts();
   if ((!S.me?.email || !S.me?.name) && S.view !== 'tv') openProfile(true);

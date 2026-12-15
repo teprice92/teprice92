@@ -519,6 +519,18 @@ class InternationalTests(NewFeatureBase):
         intl = b["config"]["international"]
         self.assertEqual((intl["label"], intl["link_url"], intl["types"]), ("Going abroad?", "https://hr.example.com/abroad", ["vacation"]))
 
+    def test_groups_config_cleaned(self):
+        self.patch_cfg(email_domain="example.com", groups={"source": "javascript:x", "list": [
+            {"id": "gnc", "name": "GNC", "kind": "functional", "members": ["Ann", "bob@example.com", {"username": "cy"}]},
+            {"id": "falcon", "name": "Program Falcon", "kind": "program", "members": ["ann@example.com"]},
+            {"id": "x", "kind": "weird"}, {"name": "no id"}]})
+        _, b = self.call("bootstrap", user="ann@example.com")
+        g = b["config"]["groups"]
+        self.assertEqual(g["source"], "")
+        self.assertEqual([x["id"] for x in g["list"]], ["gnc", "falcon", "x"])
+        self.assertEqual(g["list"][0]["members"], ["ann@example.com", "bob@example.com", "cy@example.com"])
+        self.assertEqual(g["list"][2]["kind"], "group")
+
     def test_unsafe_url_in_config_file_dropped(self):
         self.patch_cfg(international={"enabled": True, "link_url": "javascript:alert(1)"})
         _, b = self.call("bootstrap", user="ann@example.com")

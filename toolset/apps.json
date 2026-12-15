@@ -1,0 +1,19 @@
+{
+  "title": "Team tools",
+  "apps": [
+    {
+      "id": "contrail",
+      "name": "Contrail",
+      "url": "/contrail/",
+      "description": "See what the team has already built, share your work, and track releases.",
+      "icon": "/contrail/assets/favicon.svg"
+    },
+    {
+      "id": "elsewhere",
+      "name": "Elsewhere",
+      "url": "/ooo/",
+      "description": "Who's out, when: the team vacation and OOO calendar.",
+      "icon": "/ooo/assets/favicon.svg"
+    }
+  ]
+}

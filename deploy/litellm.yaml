@@ -1,0 +1,18 @@
+# LiteLLM gateway (optional: `docker compose --profile litellm up -d`).
+# Point Contrail at it with LLM_PROVIDER=litellm, LITELLM_BASE_URL=http://litellm:4000
+# and LLM_MODEL=contrail-chat. Keys come from .env; never put them in this file.
+model_list:
+  - model_name: contrail-chat
+    litellm_params:
+      model: azure/gpt-4o            # azure/<your chat deployment name>
+      api_base: os.environ/AZURE_OPENAI_ENDPOINT
+      api_key: os.environ/AZURE_OPENAI_API_KEY
+      api_version: os.environ/AZURE_OPENAI_API_VERSION
+  - model_name: contrail-embed
+    litellm_params:
+      model: azure/text-embedding-3-large   # azure/<your embedding deployment name>
+      api_base: os.environ/AZURE_OPENAI_ENDPOINT
+      api_key: os.environ/AZURE_OPENAI_API_KEY
+      api_version: os.environ/AZURE_OPENAI_API_VERSION
+general_settings:
+  master_key: os.environ/LITELLM_MASTER_KEY

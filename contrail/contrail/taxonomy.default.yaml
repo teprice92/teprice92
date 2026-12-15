@@ -1,0 +1,90 @@
+# Controlled vocabulary for catalog tags.
+#
+# The AI may ONLY assign tags listed here. Anything else it thinks is missing goes
+# into `suggested_tags` on the draft card, and a person decides whether to add it.
+# To customise: copy this file to config/taxonomy.yaml (or set CONTRAIL_TAXONOMY) and
+# change it through a reviewed merge request.
+
+discipline:
+  - aerodynamics
+  - cfd
+  - structures
+  - loads
+  - propulsion
+  - thermal
+  - flight-controls
+  - gnc
+  - flight-test
+  - wind-tunnel
+  - systems-engineering
+  - avionics
+  - flight-software
+  - ground-software
+  - simulation
+  - data-engineering
+  - devops
+  - software
+
+type:          # exactly one per entry
+  - tool
+  - library
+  - script
+  - method
+  - dataset
+  - model
+  - template
+  - service
+  - test-setup
+
+maturity:      # exactly one per entry
+  - experimental      # works on my machine
+  - team-use          # used by my team
+  - multi-team        # used by several teams
+  - supported         # has an owner who answers questions and fixes bugs
+  - deprecated
+
+topics:        # keywords, still controlled so "plots" and "plotting" don't split
+  - data-conversion
+  - post-processing
+  - visualization
+  - meshing
+  - optimization
+  - trade-studies
+  - requirements
+  - verification
+  - test-automation
+  - ci-cd
+  - matlab
+  - python
+  - cpp
+  - simulink
+  - units
+  - coordinate-frames
+  - reporting
+  - file-formats
+
+# Common spellings (from people or the model) mapped to the real tag.
+synonyms:
+  aero: aerodynamics
+  computational-fluid-dynamics: cfd
+  fluids: cfd
+  struct: structures
+  stress: structures
+  guidance-navigation-control: gnc
+  guidance: gnc
+  navigation: gnc
+  controls: flight-controls
+  fsw: flight-software
+  embedded: flight-software
+  sim: simulation
+  ci: ci-cd
+  pipeline: ci-cd
+  plotting: visualization
+  plots: visualization
+  conversion: data-conversion
+  c++: cpp
+  postprocessing: post-processing
+  post-processor: post-processing
+  prototype: experimental
+  in-progress: experimental
+  production: supported

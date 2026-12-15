@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="en" data-theme="minimal">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Contrail</title>
+  <link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="assets/themes.css">
+  <link rel="stylesheet" href="assets/app.css">
+  <script>
+    // Shared with Elsewhere: same theme and identity keys, so served from the same
+    // origin (see docker-compose) the toolset feels like one app.
+    try {
+      var t = JSON.parse(localStorage.getItem('ooo.theme'));
+      if (t) document.documentElement.dataset.theme = t;
+    } catch (e) {}
+  </script>
+</head>
+<body>
+  <a class="skip" href="#main">Skip to content</a>
+  <header class="nav">
+    <div class="nav-left">
+      <a class="brand" href="#/" aria-label="Contrail home" title="Contrail: see who's already flown it">
+        <svg class="logo" viewBox="0 0 32 32" aria-hidden="true">
+          <defs><linearGradient id="trailGrad" x1="0" x2="1"><stop offset="0" style="stop-color:var(--logo-sun);stop-opacity:0"/><stop offset="1" style="stop-color:var(--logo-sun);stop-opacity:.95"/></linearGradient></defs>
+          <rect class="logo-bg" width="32" height="32" rx="9"/>
+          <g transform="translate(-.6 1.4) rotate(-38 16 16)">
+            <rect x="2.5" y="13.2" width="15" height="2.1" rx="1.05" fill="url(#trailGrad)"/>
+            <rect x="6.5" y="16.9" width="11" height="2.1" rx="1.05" fill="url(#trailGrad)"/>
+            <path class="logo-sun" d="M28.5 16.1 17.6 9.6l2.6 6.5-2.6 6.5z"/>
+          </g>
+        </svg>
+        <span class="wordmark" id="appTitle">Contrail</span>
+      </a>
+      <div class="switcher" id="switcher" hidden></div>
+    </div>
+    <nav class="segmented" id="tabs" aria-label="Sections">
+      <a href="#/" data-tab="discover">Discover</a>
+      <a href="#/releases" data-tab="releases">Releases</a>
+      <a href="#/me" data-tab="me">My stuff <span class="badge" id="inboxBadge" hidden></span></a>
+    </nav>
+    <div class="actions">
+      <a class="btn ghost sm" href="api/docs" target="_blank" rel="noopener" title="REST API docs">API</a>
+      <button class="icon-btn" id="themeBtn" aria-label="Change theme" title="Theme"></button>
+      <button class="avatar-btn" id="profileBtn" aria-label="Your profile" title="Your profile"></button>
+      <a class="btn primary" href="#/add" id="addBtn"><span class="ic-slot" data-icon="plus"></span><span>Share your work</span></a>
+    </div>
+  </header>
+
+  <main id="main" class="main" tabindex="-1"></main>
+
+  <dialog id="dlg" class="dlg"></dialog>
+  <div class="toasts" id="toasts" role="status" aria-live="polite"></div>
+  <script src="assets/app.js"></script>
+</body>
+</html>

@@ -65,6 +65,10 @@ DEFAULT_CONFIG = {
         "types": [],
     },
     "backups": {"enabled": True, "keep": 30, "dir": ""},
+    # Functional teams and program teams, for the Group picker. "source" is a URL that returns
+    # [{id, name, kind, members:[{username}|email]}] (Contrail's /api/v1/tenants?members=true does);
+    # "auto" uses Contrail when both apps are served together. "list" works on its own.
+    "groups": {"source": "auto", "list": []},
 }
 
 # Config keys an admin may override from the admin page (stored in the database).
@@ -1180,7 +1184,35 @@ def public_config(cfg: dict) -> dict:
     out["digest_enabled"] = bool((cfg.get("digest") or {}).get("enabled"))
     out["reminders_enabled"] = bool((cfg.get("reminders") or {}).get("enabled", True))
     out["international"] = international_info(cfg)
+    out["groups"] = groups_info(cfg)
     return out
+
+
+GROUP_KINDS = ("functional", "program", "group")
+
+
+def groups_info(cfg: dict) -> dict:
+    """Groups from config, cleaned up: ids, a known kind, lower-case member emails."""
+    g = cfg.get("groups") or {}
+    dom = (cfg.get("email_domain") or "").lstrip("@")
+    out = []
+    for item in g.get("list") or []:
+        if not isinstance(item, dict) or not item.get("id"):
+            continue
+        members = []
+        for m in item.get("members") or []:
+            m = str(m.get("username", "") if isinstance(m, dict) else m).strip().lower()
+            if m and "@" not in m and dom:
+                m = f"{m}@{dom}"
+            if m:
+                members.append(m)
+        kind = item.get("kind") if item.get("kind") in GROUP_KINDS else "group"
+        out.append({"id": str(item["id"])[:64], "name": str(item.get("name") or item["id"])[:120],
+                    "kind": kind, "members": sorted(set(members))})
+    source = str(g.get("source") or "")
+    if source not in ("", "auto") and not source.startswith(("/", "https://", "http://")):
+        source = ""
+    return {"source": source, "list": out}
 
 
 def _range_params(q: dict, default_days=400):

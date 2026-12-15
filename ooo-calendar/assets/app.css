@@ -899,3 +899,11 @@ body[data-view="tv"] .view { border-top: 0; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: .001ms !important; animation-iteration-count: 1 !important; transition-duration: .001ms !important; }
 }
+
+/* ---- team / program picker */
+.group-pick { display: inline-flex; align-items: center; gap: 6px; padding: 4px 6px 4px 10px; border-radius: 999px; background: var(--surface-2); color: var(--text-muted); }
+.group-pick .ic { width: 15px; height: 15px; }
+.group-pick select { border: 0; background: transparent; color: var(--text); font: inherit; font-size: 13px; font-weight: 600; padding: 2px 4px; cursor: pointer; max-width: 240px; }
+.group-pick select:focus-visible { outline: 2px solid var(--accent); border-radius: 6px; }
+.side-group .group-pick { display: flex; }
+.side-group .group-pick select { flex: 1; max-width: none; }

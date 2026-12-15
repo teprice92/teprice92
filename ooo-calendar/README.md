@@ -13,6 +13,7 @@
 ## Features
 
 - **Five views:** Month (multi-day bars, drag to select), Week (cards per day), **Team timeline** (one row per person, with a "people out" count row), Year (heatmap and stats) and List.
+- **Teams and programs:** people belong to a functional team *and* to program teams. Pick one from the **Group** menu (Team timeline, the sidebar, or <kbd>Ctrl K</kbd>) and every view shows only that group; the Team timeline lists the whole roster so you can see who's in as well as who's out. Groups come from Contrail's team/program directory when both apps run together, or from `config/config.json`.
 - **Shaded days:** weekends, holidays, office closures and **off Fridays** (every other Friday, the 2nd and 4th Friday, every Friday, or an explicit list). All of these are set in `config/config.json`.
 - **Working-day maths:** the form shows live how many working days a request uses and skips holidays, off Fridays and weekends. Half days are supported.
 - **Email notifications** through a single hook file where you plug in your own Python mailer (see below). Each message has an HTML body, a text body and an `.ics` attachment.
@@ -182,6 +183,20 @@ Rules are calculated for every year automatically, so there's nothing to update 
 ```
 
 `mode` is `warn` (default) or `block`. `exempt_types` defaults to `["sick"]`. Types with `"counts_as_time_off": false` are never affected. Admins can always book through a block.
+
+### Teams and programs (the Group picker)
+
+```json
+"groups": {
+  "source": "auto",
+  "list": [
+    { "id": "gnc",            "name": "GNC",            "kind": "functional", "members": ["tnguyen", "ann@example.com"] },
+    { "id": "program-falcon", "name": "Program Falcon", "kind": "program",    "members": ["apatel", "dlee", "tnguyen"] }
+  ]
+}
+```
+
+`kind` is `functional`, `program` or `group`; the menu groups them under those headings. Members are emails, or usernames (with `email_domain` appended). `source` is a URL returning `[{id, name, kind, members: [{username}]}]`. `auto` (the default) uses Contrail's `/contrail/api/v1/tenants?members=true` when the two apps are served together (it finds Contrail through `/toolset/apps.json`); use `""` to turn it off. Groups from both are merged. Programs whose member list is private in Contrail aren't offered.
 
 ## Who can edit what
 

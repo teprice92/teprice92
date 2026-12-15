@@ -1,0 +1,656 @@
+/* Contrail web UI. Vanilla JS, no build step. Talks only to the REST API (api/v1/...),
+   so anything here can also be built by other tools. */
+'use strict';
+
+const API = 'api/v1';
+const LS = { // same 'ooo.' keys as Elsewhere: shared theme + identity across the toolset
+  get(k, d) { try { const v = localStorage.getItem('ooo.' + k); return v == null ? d : JSON.parse(v); } catch { return d; } },
+  set(k, v) { try { localStorage.setItem('ooo.' + k, JSON.stringify(v)); } catch { /* private mode */ } },
+};
+const $ = (s, el = document) => el.querySelector(s);
+const $$ = (s, el = document) => [...el.querySelectorAll(s)];
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
+const ICONS = {
+  plus: '<path d="M12 5v14M5 12h14"/>',
+  search: '<circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/>',
+  palette: '<circle cx="13.5" cy="6.5" r="1.5"/><circle cx="17.5" cy="10.5" r="1.5"/><circle cx="8.5" cy="7.5" r="1.5"/><circle cx="6.5" cy="12.5" r="1.5"/><path d="M12 2a10 10 0 1 0 0 20c1.1 0 2-.9 2-2 0-.5-.2-1-.5-1.3-.3-.4-.5-.8-.5-1.3 0-1.1.9-2 2-2h2.4A5.6 5.6 0 0 0 22 9.8C22 5.5 17.5 2 12 2z"/>',
+  sparkle: '<path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9z"/><path d="M19 15l.9 2.1L22 18l-2.1.9L19 21l-.9-2.1L16 18l2.1-.9z"/>',
+  check: '<path d="M20 6 9 17l-5-5"/>',
+  users: '<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.9M16 3.1a4 4 0 0 1 0 7.8"/>',
+  tag: '<path d="M20.6 13.4 13.4 20.6a2 2 0 0 1-2.8 0L3 13V3h10l7.6 7.6a2 2 0 0 1 0 2.8z"/><circle cx="7.5" cy="7.5" r="1.5"/>',
+  bell: '<path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9M13.7 21a2 2 0 0 1-3.4 0"/>',
+  git: '<circle cx="6" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="12" r="3"/><path d="M6 9v6M9 6h3a3 3 0 0 1 3 3v0"/>',
+  lock: '<rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/>',
+  globe: '<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/>',
+  alert: '<path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0zM12 9v4M12 17h.01"/>',
+};
+const icon = (n, cls = '') => `<svg class="ic ${cls}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[n] || ''}</svg>`;
+
+const THEMES = [ // ids match Elsewhere's themes.css
+  ['minimal', 'Studio'], ['midnight', 'Midnight'], ['editorial', 'Headline'], ['space', 'Deep Space'],
+  ['rockets', 'Launch Day'], ['science', 'Lab'], ['beach', 'Beach'], ['coding', 'Terminal'], ['synthwave', 'Synthwave'],
+  ['aurora', 'Aurora'], ['mountains', 'Alpine'], ['ocean', 'Deep Sea'], ['forest', 'Forest'], ['coffee', 'Coffee'],
+];
+
+const S = { me: null, local: LS.get('me', null), tax: null, follows: null, tenants: [] };
+const tenantName = id => S.tenants.find(t => t.id === id)?.name || id;
+const KIND = { functional: 'Functional team', program: 'Program', group: 'Group' };
+/* Restricted entries carry a lock and say who can see them. */
+const lockHtml = e => e.visibility === 'restricted'
+  ? `<span class="pill lock" title="Only visible to: ${esc((e.tenants || []).map(tenantName).join(', ') || 'the owner')}">${icon('lock')}${esc((e.tenants || []).length ? (e.tenants.length === 1 ? tenantName(e.tenants[0]) : e.tenants.length + ' teams') : 'Private')}</span>` : '';
+/* Teams I can share with: my own, or all of them for admins. */
+const shareable = () => S.tenants.filter(t => S.me?.is_admin || t.is_member);
+const canRestrict = () => !(S.me?.source === 'browser' && S.me?.restricted_requires_sso);
+
+/* ------------------------------------------------------------------ api */
+async function api(method, path, body) {
+  const headers = { 'X-Requested-With': 'contrail', Accept: 'application/json' };
+  if (S.local?.email) headers['X-OOO-User'] = S.local.email;
+  if (body !== undefined) headers['Content-Type'] = 'application/json';
+  const res = await fetch(`${API}${path}`, { method, headers, body: body !== undefined ? JSON.stringify(body) : undefined, credentials: 'same-origin', cache: 'no-store' });
+  if (res.status === 204) return null;
+  let data = null;
+  try { data = await res.json(); } catch { /* empty */ }
+  if (!res.ok) {
+    let msg = data?.detail || data?.error || `${res.status} ${res.statusText}`;
+    if (Array.isArray(msg)) msg = msg.map(m => `${(m.loc || []).slice(1).join('.')}: ${m.msg}`).join('; ');
+    throw new Error(msg);
+  }
+  return data;
+}
+const get = p => api('GET', p);
+const post = (p, b = {}) => api('POST', p, b);
+
+function toast(msg, err = false) {
+  const t = document.createElement('div');
+  t.className = 'toast' + (err ? ' err' : '');
+  t.textContent = msg;
+  $('#toasts').append(t);
+  setTimeout(() => t.remove(), err ? 6000 : 3000);
+}
+async function busy(btn, fn) {
+  btn?.classList.add('busy');
+  try { return await fn(); } catch (e) { toast(e.message, true); } finally { btn?.classList.remove('busy'); }
+}
+const qs = o => { const p = new URLSearchParams(); Object.entries(o).forEach(([k, v]) => { if (v !== '' && v != null && v !== false) p.set(k, v); }); const s = p.toString(); return s ? '?' + s : ''; };
+const ago = iso => {
+  if (!iso) return '';
+  const d = (Date.now() - new Date(iso).getTime()) / 864e5;
+  if (d < 1) return 'today'; if (d < 2) return 'yesterday'; if (d < 30) return `${Math.floor(d)} days ago`;
+  if (d < 365) return `${Math.floor(d / 30)} mo ago`; return `${Math.floor(d / 365)} yr ago`;
+};
+const initials = s => (s || '?').replace(/@.*/, '').split(/[\s._-]+/).filter(Boolean).slice(0, 2).map(x => x[0].toUpperCase()).join('');
+const label = s => String(s || '').replace(/-/g, ' ');
+
+/* Tiny Markdown for release notes: headings, bullets, bold, links, quotes. Input is escaped first. */
+function md(src) {
+  const lines = esc(src || '').replace(/&lt;!--[\s\S]*?--&gt;/g, '').split('\n');
+  let html = '', inList = false;
+  const inline = s => s.replace(/\*\*(.+?)\*\*/g, '<b>$1</b>')
+    .replace(/\[([^\]]+)\]\((https?:\/\/[^)\s]+|#[^)\s]*)\)/g, '<a href="$2" target="_blank" rel="noopener">$1</a>');
+  for (const raw of lines) {
+    const l = raw.trimEnd();
+    if (/^- /.test(l)) { if (!inList) { html += '<ul>'; inList = true; } html += `<li>${inline(l.slice(2))}</li>`; continue; }
+    if (inList) { html += '</ul>'; inList = false; }
+    if (/^###? /.test(l)) html += `<h3>${inline(l.replace(/^#+ /, ''))}</h3>`;
+    else if (/^&gt; /.test(l)) html += `<blockquote>${inline(l.slice(5))}</blockquote>`;
+    else if (/^---$/.test(l)) html += '<hr>';
+    else if (l) html += `<p>${inline(l)}</p>`;
+  }
+  return html + (inList ? '</ul>' : '');
+}
+
+/* ------------------------------------------------------------------ shared bits */
+function tagsHtml(t = {}) {
+  const out = [];
+  if (t.type) out.push(`<span class="tag type">${esc(label(t.type))}</span>`);
+  (t.discipline || []).forEach(x => out.push(`<span class="tag">${esc(label(x))}</span>`));
+  (t.topics || []).slice(0, 4).forEach(x => out.push(`<span class="tag">#${esc(x)}</span>`));
+  return `<div class="tags">${out.join('')}</div>`;
+}
+const matHtml = m => m ? `<span class="mat mat-${esc(m)}">${esc(label(m))}</span>` : '';
+const riskHtml = (r, units) => `<span class="pill risk-${esc(r)}">${r === 'high' ? icon('alert') : ''}${esc(r)} risk${units ? ' · units/frames' : ''}</span>`;
+
+function card(e) {
+  const rel = e.latest_release;
+  return `<a class="card" href="#/entry/${esc(e.id)}">
+    <div class="row">${matHtml(e.tags?.maturity)}${e.status === 'draft' ? '<span class="pill status-draft">draft</span>' : ''}${lockHtml(e)}<span class="spacer"></span>${rel ? `<span class="faint small">${esc(rel.tag)}</span>` : ''}</div>
+    <h3>${esc(e.name)}</h3>
+    <p>${esc(e.summary)}</p>
+    ${tagsHtml(e.tags)}
+    <div class="meta"><span>${esc(e.owner_name || e.owner_username || 'unowned')}${e.owner_team ? ' · ' + esc(e.owner_team) : ''}</span>
+    ${e.usage_count ? `<span class="spacer"></span><span title="People who said they use this">${icon('users')} ${e.usage_count}</span>` : ''}</div>
+  </a>`;
+}
+
+function setTab(name) {
+  $$('#tabs a').forEach(a => { if (a.dataset.tab === name) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current'); });
+}
+const main = () => $('#main');
+const loading = () => { main().innerHTML = '<div class="cards">' + '<div class="skeleton"></div>'.repeat(6) + '</div>'; };
+const needSignIn = () => { if (!S.me?.username) { profileDialog(true); return true; } return false; };
+
+/* ------------------------------------------------------------------ discover */
+let searchTimer = null;
+async function viewDiscover(params) {
+  setTab('discover');
+  const st = { q: params.get('q') || '', discipline: params.get('discipline') || '', type: params.get('type') || '', maturity: params.get('maturity') || '', tenant: params.get('tenant') || '' };
+  const myTeams = S.tenants.filter(t => t.is_member);
+  const tax = S.tax;
+  main().innerHTML = `
+    <section class="hero">
+      <span class="kicker">${esc(S.me?.org_name || 'Engineering')} · ${esc(S.me?.app_title || 'Contrail')}</span>
+      <h1>Before you build it, see who's already flown it.</h1>
+      <p>Tools, libraries, methods and datasets your colleagues already built. Search in plain words, or ask.</p>
+      <form class="searchbar" id="searchForm" role="search">
+        ${icon('search')}
+        <input id="q" type="search" placeholder="e.g. convert wind tunnel data, loads from pressures, CI for C++" value="${esc(st.q)}" aria-label="Search the catalog" autocomplete="off">
+        ${S.me?.ai ? `<button class="btn primary sm" id="askBtn" type="submit" title="Ask: the AI reads the best matches and tells you which fits">${icon('sparkle')}<span>Ask</span></button>` : ''}
+      </form>
+      <div class="filters" id="filters">
+        <select class="chip" id="fDisc" aria-label="Discipline"><option value="">All disciplines</option>${tax.discipline.map(d => `<option value="${d}" ${d === st.discipline ? 'selected' : ''}>${label(d)}</option>`).join('')}</select>
+        <select class="chip" id="fType" aria-label="Type"><option value="">Any type</option>${tax.type.map(d => `<option value="${d}" ${d === st.type ? 'selected' : ''}>${label(d)}</option>`).join('')}</select>
+        <select class="chip" id="fMat" aria-label="Maturity"><option value="">Any maturity</option>${tax.maturity.map(d => `<option value="${d}" ${d === st.maturity ? 'selected' : ''}>${label(d)}</option>`).join('')}</select>
+        ${myTeams.length ? `<select class="chip" id="fTenant" aria-label="Shared with team or program"><option value="">Everything I can see</option>
+          ${['functional', 'program', 'group'].map(k => myTeams.filter(t => t.kind === k)).filter(g => g.length).map(g => `<optgroup label="${esc(KIND[g[0].kind])}s">${g.map(t => `<option value="${esc(t.id)}" ${t.id === st.tenant ? 'selected' : ''}>${esc(t.name)} only</option>`).join('')}</optgroup>`).join('')}</select>` : ''}
+        <span class="spacer"></span><span class="muted small" id="count"></span>
+      </div>
+    </section>
+    <div class="grid-2">
+      <div><div id="answer"></div><div id="results"></div></div>
+      <aside id="side"></aside>
+    </div>`;
+
+  const run = async () => {
+    const p = { q: $('#q').value.trim(), discipline: $('#fDisc').value, type: $('#fType').value, maturity: $('#fMat').value, tenant: $('#fTenant')?.value || '' };
+    history.replaceState(null, '', '#/' + qs(p));
+    const res = await get('/entries' + qs({ ...p, limit: 60 }));
+    $('#count').textContent = `${res.total} ${res.total === 1 ? 'entry' : 'entries'}${res.semantic ? ' · semantic' : ''}`;
+    $('#results').innerHTML = res.results.length ? `<div class="cards">${res.results.map(h => card(h.entry)).join('')}</div>`
+      : `<div class="empty"><h3>Nothing yet</h3><p>No one has shared this yet. If you build it, <a class="link" href="#/add">share it</a> so the next person doesn't have to.</p></div>`;
+  };
+  $('#q').addEventListener('input', () => { clearTimeout(searchTimer); $('#answer').innerHTML = ''; searchTimer = setTimeout(run, 250); });
+  ['#fDisc', '#fType', '#fMat', '#fTenant'].forEach(s => $(s)?.addEventListener('change', run));
+  $('#searchForm').addEventListener('submit', async ev => {
+    ev.preventDefault();
+    const q = $('#q').value.trim();
+    if (!q || !S.me?.ai) return run();
+    $('#answer').innerHTML = `<div class="answer"><span class="kicker">${icon('sparkle')} Thinking…</span><p class="muted">Reading the closest matches.</p></div>`;
+    await busy($('#askBtn'), async () => {
+      const r = await post('/ai/ask', { question: q });
+      $('#answer').innerHTML = `<div class="answer"><span class="kicker">${icon('sparkle')} ${r.ai ? 'Answer' : 'Closest matches'}</span><p>${esc(r.answer)}</p></div>`;
+      if (r.entries.length) $('#results').innerHTML = `<div class="cards">${r.entries.map(card).join('')}</div>`;
+    });
+  });
+  run().catch(e => toast(e.message, true));
+  sidebar().catch(() => {});
+}
+
+async function sidebar() {
+  const [stats, rels] = await Promise.all([get('/stats'), get('/releases?days=30&limit=6')]);
+  $('#side').innerHTML = `
+    <div class="panel"><div class="stat-row">
+      <div class="stat"><b>${stats.entries}</b><span>entries</span></div>
+      <div class="stat"><b>${stats.new_last_30_days}</b><span>new in 30 days</span></div>
+      <div class="stat"><b>${stats.releases_last_30_days}</b><span>releases</span></div>
+    </div></div>
+    <div class="panel"><h3>Latest releases</h3>
+      ${rels.length ? `<ul class="mini-list">${rels.map(r => `<li><a href="#/release/${r.id}">${esc(r.entry_name || r.gitlab_project)} ${esc(r.tag)}</a>
+        <div class="row small"><span class="muted">${esc(r.summary?.headline || '')}</span></div>
+        <div class="row small">${riskHtml(r.risk, r.units_flag)}<span class="faint">${ago(r.published_at)}</span></div></li>`).join('')}</ul>` : '<p class="muted small">No releases in the last 30 days.</p>'}
+      <a class="link small" href="#/releases">All releases →</a></div>
+    <div class="panel"><h3>Most reused</h3>
+      ${stats.most_reused.length ? `<ul class="mini-list">${stats.most_reused.slice(0, 5).map(m => `<li><a href="#/entry/${esc(m.id)}">${esc(m.name)}</a><div class="small muted">${m.users} people · ${m.teams} teams</div></li>`).join('')}</ul>` : '<p class="muted small">Click “I use this” on an entry to count reuse.</p>'}
+    </div>`;
+}
+
+/* ------------------------------------------------------------------ entry */
+async function viewEntry(id) {
+  setTab('discover');
+  loading();
+  let e, rels, deps, follows;
+  try {
+    [e, rels, deps] = await Promise.all([get(`/entries/${encodeURIComponent(id)}`), get(`/entries/${encodeURIComponent(id)}/releases`), get(`/entries/${encodeURIComponent(id)}/dependents`)]);
+    follows = S.me?.username ? await loadFollows() : null;
+  } catch (err) { main().innerHTML = `<div class="empty"><h3>Not found</h3><p>${esc(err.message)}</p><a class="link" href="#/">Back to Discover</a></div>`; return; }
+  const iUse = deps.users.some(u => u.username === S.me?.username);
+  const following = follows?.entries?.includes(e.id);
+  const aiPending = e.ai?.drafted && !e.ai?.confirmed_by;
+  const links = Object.entries(e.links || {}).filter(([, v]) => v);
+  main().innerHTML = `
+    ${aiPending && e.can_edit ? `<div class="banner info">${icon('sparkle')}<div><b>Drafted by AI. Is it right?</b>
+      Check the details, fix anything that's off, then publish so others can find it.
+      ${(e.ai.questions_for_owner || []).length ? `<ul>${e.ai.questions_for_owner.map(q => `<li>${esc(q)}</li>`).join('')}</ul>` : ''}</div></div>` : ''}
+    ${e.status === 'archived' ? '<div class="banner">This entry is archived.</div>' : ''}
+    ${e.visibility === 'restricted' ? `<div class="banner info restricted">${icon('lock')}<div><b>Restricted</b>Only ${(e.tenants || []).length ? 'members of ' + e.tenants.map(t => `<b class="inline">${esc(tenantName(t))}</b>`).join(', ') + ', the owner' : 'the owner'} and admins can see this. It won't appear in anyone else's search, digests or alerts.</div></div>` : ''}
+    <div class="grid-2">
+      <article>
+        <div class="detail-head"><div style="flex:1;min-width:260px">
+          <span class="kicker">${esc(label(e.tags?.type || 'entry'))}${e.status === 'draft' ? ' · draft' : ''}</span>
+          <h1>${esc(e.name)}</h1>
+          <p class="lead">${esc(e.summary)}</p>
+          ${tagsHtml(e.tags)}
+        </div></div>
+        <div class="row" style="margin:18px 0 6px">
+          ${e.status === 'published' ? `<button class="btn ${iUse ? 'on' : 'ghost'}" id="useBtn">${icon(iUse ? 'check' : 'users')}<span>${iUse ? 'You use this' : 'I use this'}</span></button>
+          <button class="btn ${following ? 'on' : 'ghost'}" id="followBtn">${icon('bell')}<span>${following ? 'Following releases' : 'Follow releases'}</span></button>` : ''}
+          ${e.can_edit ? `<a class="btn ghost" href="#/add?edit=${esc(e.id)}">Edit</a>
+            ${e.status === 'draft' ? `<button class="btn primary" id="pubBtn">${icon('check')}<span>Looks right, publish</span></button><button class="btn danger" id="discardBtn">Discard</button>` : ''}
+            ${e.status === 'published' ? '<button class="btn danger" id="archiveBtn">Archive</button>' : ''}` : ''}
+        </div>
+        <div class="prose">
+          ${e.problem_solved ? `<h3>Problem it solves${aiMark(e, 'problem_solved')}</h3><p>${esc(e.problem_solved)}</p>` : ''}
+          ${e.description ? `<h3>Details${aiMark(e, 'description')}</h3><p>${esc(e.description)}</p>` : ''}
+          ${(e.inputs || []).length ? `<h3>Inputs</h3><ul>${e.inputs.map(x => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}
+          ${(e.outputs || []).length ? `<h3>Outputs</h3><ul>${e.outputs.map(x => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}
+        </div>
+        <h3 style="margin-top:28px">Releases</h3>
+        ${rels.length ? rels.map(relRow).join('') : `<p class="muted">No releases tracked yet.${e.gitlab_project ? ' Push a version tag (e.g. v1.2.0) and Contrail will summarise it.' : ''}</p>`}
+      </article>
+      <aside>
+        <div class="panel"><dl class="kv">
+          <dt>Owner</dt><dd>${esc(e.owner_name || e.owner_username || '—')}${e.owner_username && e.owner_name ? `<div class="small faint">${esc(e.owner_username)}</div>` : ''}</dd>
+          ${e.owner_team ? `<dt>Team</dt><dd>${esc(e.owner_team)}</dd>` : ''}
+          <dt>Maturity</dt><dd>${matHtml(e.tags?.maturity) || '—'}</dd>
+          <dt>Visible to</dt><dd>${e.visibility === 'restricted' ? lockHtml(e) : `<span class="pill common">${icon('globe')}Everyone</span>`}</dd>
+          ${e.latest_release ? `<dt>Latest</dt><dd><a class="link" href="#/release/${e.latest_release.release_id}">${esc(e.latest_release.tag)}</a> <span class="faint small">${esc(e.latest_release.date || '')}</span></dd>` : ''}
+          ${e.gitlab_project ? `<dt>GitLab</dt><dd>${esc(e.gitlab_project)}</dd>` : ''}
+          ${links.map(([k, v]) => `<dt>${esc(label(k))}</dt><dd><a class="link" href="${esc(v)}" target="_blank" rel="noopener">Open ↗</a></dd>`).join('')}
+          <dt>Used by</dt><dd>${e.usage_count} ${e.usage_count === 1 ? 'person' : 'people'}${e.usage_teams ? `, ${e.usage_teams} teams` : ''}</dd>
+          <dt>Updated</dt><dd>${ago(e.updated_at)}</dd>
+        </dl>
+        ${e.access_note ? `<div class="banner" style="margin:14px 0 0">${icon('alert')}<div>${esc(e.access_note)}</div></div>` : ''}</div>
+        <div class="panel"><h3>Depends on it</h3>
+          ${deps.entries.length || deps.users.length ? `<ul class="mini-list">
+            ${deps.entries.map(d => `<li><a href="#/entry/${esc(d.id)}">${esc(d.name)}</a><div class="small muted">${esc(d.owner_name || d.owner_username)}</div></li>`).join('')}
+            ${deps.users.map(u => `<li>${esc(u.username)}<div class="small muted">${esc(u.team || '')}${u.project ? ' · ' + esc(u.project) : ''}${u.source === 'scan' ? ' · found in repo' : ''}</div></li>`).join('')}
+          </ul><p class="small faint">These people hear about breaking releases.</p>` : '<p class="muted small">Nobody yet.</p>'}
+        </div>
+        ${(e.depends_on || []).length ? `<div class="panel"><h3>Built on</h3><ul class="mini-list">${e.depends_on.map(d => `<li><a href="#/entry/${esc(d)}">${esc(d)}</a></li>`).join('')}</ul></div>` : ''}
+      </aside>
+    </div>`;
+
+  $('#useBtn')?.addEventListener('click', ev => { if (needSignIn()) return; busy(ev.currentTarget, async () => {
+    if (iUse) await api('DELETE', `/entries/${e.id}/usage`); else await post(`/entries/${e.id}/usage`, { team: S.local?.team || '' });
+    toast(iUse ? 'Removed' : 'Thanks! The owner can see their work is reused, and you\'ll hear about breaking changes.'); viewEntry(id);
+  }); });
+  $('#followBtn')?.addEventListener('click', ev => { if (needSignIn()) return; busy(ev.currentTarget, async () => {
+    const f = await loadFollows();
+    f.entries = following ? f.entries.filter(x => x !== e.id) : [...f.entries, e.id];
+    S.follows = await api('PUT', '/me/follows', f); viewEntry(id);
+  }); });
+  $('#pubBtn')?.addEventListener('click', ev => busy(ev.currentTarget, async () => { await post(`/entries/${e.id}/publish`); toast('Published. Thanks for sharing!'); viewEntry(id); refreshInbox(); }));
+  $('#archiveBtn')?.addEventListener('click', ev => confirm('Archive this entry? It disappears from search but its history is kept.') && busy(ev.currentTarget, async () => { await post(`/entries/${e.id}/archive`); viewEntry(id); }));
+  $('#discardBtn')?.addEventListener('click', ev => confirm('Discard this draft?') && busy(ev.currentTarget, async () => { await api('DELETE', `/entries/${e.id}`); toast('Draft discarded'); location.hash = '#/me'; refreshInbox(); }));
+}
+const aiMark = (e, f) => (e.ai?.drafted && !e.ai?.confirmed_by && (e.ai.fields || []).includes(f)) ? '<span class="ai-mark">AI</span>' : '';
+
+function relRow(r) {
+  return `<a class="rel" href="#/release/${r.id}">
+    <h3>${esc(r.entry_name || r.gitlab_project)} ${esc(r.tag)} ${r.status !== 'published' ? `<span class="pill status-draft">${esc(r.status)}</span>` : ''}</h3>
+    <div class="row">${riskHtml(r.risk, r.units_flag)}${r.breaking ? '<span class="pill risk-high">breaking</span>' : ''}</div>
+    <p>${esc(r.summary?.headline || r.error || '')}</p>
+    <div class="small faint" style="grid-column:1/-1">${r.previous_tag ? `${esc(r.previous_tag)} → ${esc(r.tag)} · ` : ''}${r.stats?.commits ?? '?'} commits · ${r.stats?.merge_requests ?? '?'} MRs · ${ago(r.published_at || r.created_at)}</div>
+  </a>`;
+}
+
+/* ------------------------------------------------------------------ releases */
+async function viewReleases(params) {
+  setTab('releases');
+  const filter = params.get('f') || 'all';
+  main().innerHTML = `<div class="page-head"><div><span class="kicker">GitLab tags, summarised</span><h1>Releases</h1></div><span class="spacer"></span>
+    <div class="tabs-inline" role="tablist">${[['all', 'All'], ['breaking', 'Breaking'], ['mine', 'Awaiting approval']].map(([k, l]) => `<button role="tab" aria-selected="${k === filter}" data-f="${k}">${l}</button>`).join('')}</div></div>
+    <div id="rels"><div class="skeleton"></div></div>`;
+  $$('[data-f]').forEach(b => b.addEventListener('click', () => { location.hash = '#/releases?f=' + b.dataset.f; }));
+  let rows;
+  if (filter === 'mine') rows = S.me?.username ? (await get('/me/inbox')).releases : [];
+  else rows = await get('/releases' + qs({ days: 180, limit: 100, breaking: filter === 'breaking' ? 'true' : '' }));
+  $('#rels').innerHTML = rows.length ? rows.map(relRow).join('') : `<div class="empty"><h3>${filter === 'mine' ? 'Nothing to approve' : 'No releases yet'}</h3><p>When someone pushes a version tag to a tracked GitLab project, Contrail compares it with the previous release and writes the notes.</p></div>`;
+}
+
+async function viewRelease(id) {
+  setTab('releases');
+  loading();
+  let r;
+  try { r = await get(`/releases/${id}`); } catch (err) { main().innerHTML = `<div class="empty"><h3>Not found</h3><p>${esc(err.message)}</p></div>`; return; }
+  const draft = r.status === 'draft' && r.can_approve;
+  main().innerHTML = `
+    ${r.units_flag ? `<div class="banner danger">${icon('alert')}<div><b>Units or coordinate frames changed</b>Check the breaking changes before you upgrade. Silent unit changes cause real engineering errors.</div></div>` : ''}
+    ${draft ? `<div class="banner info">${icon('sparkle')}<div><b>AI-drafted notes are waiting for your approval</b>Edit anything that's off. Approving writes these notes to the GitLab release, updates the catalog card and alerts the people who depend on it.</div></div>` : ''}
+    <div class="grid-2"><article>
+      <span class="kicker">${esc(r.gitlab_project)}</span>
+      <h1 style="margin:4px 0 8px;font:var(--display-weight) 28px/1.15 var(--font-display);letter-spacing:var(--display-track)">${esc(r.entry_name || r.gitlab_project)} ${esc(r.tag)}</h1>
+      <div class="row" style="margin-bottom:16px">${riskHtml(r.risk, r.units_flag)}${r.breaking ? '<span class="pill risk-high">breaking</span>' : ''}<span class="pill status-draft">${esc(r.status)}</span></div>
+      ${r.error ? `<div class="banner danger">${icon('alert')}<div><b>Summary failed</b><pre class="small" style="white-space:pre-wrap">${esc(r.error.slice(0, 600))}</pre></div></div>` : ''}
+      ${draft ? `<div class="field"><label for="notes">Release notes (Markdown)</label><textarea class="input mono" id="notes">${esc(r.notes_md)}</textarea></div>
+        <div class="row" style="margin-top:12px"><button class="btn primary" id="approveBtn">${icon('check')}<span>Approve and publish</span></button>
+        <button class="btn ghost" id="regenBtn">${icon('sparkle')}<span>Regenerate</span></button><button class="btn ghost" id="previewBtn">Preview</button></div>
+        <div class="prose panel" id="preview" style="margin-top:16px" hidden></div>`
+      : `<div class="prose">${md(r.notes_md)}</div>`}
+    </article><aside><div class="panel"><dl class="kv">
+      <dt>Compared</dt><dd>${esc(r.previous_tag || 'first release')} → ${esc(r.tag)}</dd>
+      <dt>Change</dt><dd>${esc(r.stats?.bump || '')}</dd>
+      <dt>Commits</dt><dd>${r.stats?.commits ?? '—'}</dd><dt>MRs</dt><dd>${r.stats?.merge_requests ?? '—'}</dd>
+      <dt>Files</dt><dd>${r.stats?.files ?? '—'} ${r.stats?.additions != null ? `<span class="faint small">+${r.stats.additions} −${r.stats.deletions}</span>` : ''}</dd>
+      ${r.approved_by ? `<dt>Approved</dt><dd>${esc(r.approved_by)}</dd>` : ''}
+      <dt>Links</dt><dd><a class="link" href="${esc(r.compare_url)}" target="_blank" rel="noopener">Diff ↗</a> · <a class="link" href="${esc(r.web_url)}" target="_blank" rel="noopener">GitLab ↗</a>${r.entry_id ? ` · <a class="link" href="#/entry/${esc(r.entry_id)}">Entry</a>` : ''}</dd>
+    </dl></div>
+    ${(r.stats?.unit_lines_sample || []).length ? `<div class="panel"><h3>Lines mentioning units or frames</h3><pre class="small" style="white-space:pre-wrap;margin:0;font-family:var(--font-mono)">${esc(r.stats.unit_lines_sample.join('\n'))}</pre></div>` : ''}
+    </aside></div>`;
+  $('#previewBtn')?.addEventListener('click', () => { const p = $('#preview'); p.hidden = !p.hidden; p.innerHTML = md($('#notes').value); });
+  $('#approveBtn')?.addEventListener('click', ev => busy(ev.currentTarget, async () => {
+    const res = await post(`/releases/${r.id}/approve`, { notes_md: $('#notes').value });
+    toast(`Published${res.gitlab_updated ? ' to GitLab' : ''}. ${res.notified ? res.notified + ' people alerted.' : ''}`);
+    if (res.gitlab_error) toast('GitLab: ' + res.gitlab_error, true);
+    viewRelease(id); refreshInbox();
+  }));
+  $('#regenBtn')?.addEventListener('click', ev => busy(ev.currentTarget, async () => { await post(`/releases/${r.id}/regenerate`); toast('Regenerating. Refresh in a minute.'); }));
+}
+
+/* ------------------------------------------------------------------ add / edit */
+async function viewAdd(params) {
+  setTab('');
+  if (needSignIn()) { main().innerHTML = '<div class="empty"><h3>Tell us who you are first</h3><p>So your work is credited to you.</p></div>'; return; }
+  const editId = params.get('edit');
+  if (editId) {
+    const e = await get(`/entries/${encodeURIComponent(editId)}`);
+    return renderForm(e, { edit: true });
+  }
+  main().innerHTML = `
+    <div class="page-head"><div><span class="kicker">Share your work</span><h1>What did you build?</h1></div></div>
+    <div class="grid-2"><div class="panel">
+      ${S.me?.ai ? `<p class="muted" style="margin-top:0">Point Contrail at a GitLab project or describe it in a few sentences. The AI drafts the card and you check it. It takes about a minute.</p>
+      <div class="tabs-inline" role="tablist"><button role="tab" aria-selected="true" data-src="gitlab">${icon('git')} GitLab project</button><button role="tab" aria-selected="false" data-src="text">Describe it</button></div>
+      <div id="srcGitlab" class="field"><label for="proj">Project path or URL</label><input class="input" id="proj" placeholder="aero/tools/wt-convert"><div class="hint">Contrail reads the README, layout, dependency files and recent commits.</div></div>
+      <div id="srcText" class="field" hidden><label for="desc">Describe it, or paste a Confluence page or slide notes</label><textarea class="input" id="desc" placeholder="I wrote a MATLAB script that takes 6-DOF sim telemetry and makes the standard quick-look plots as a PDF…"></textarea></div>
+      <div class="row" style="margin-top:14px"><button class="btn primary" id="draftBtn">${icon('sparkle')}<span>Draft it for me</span></button><span class="spacer"></span><button class="link" id="manualBtn">Or fill it in yourself</button></div>`
+      : `<p class="muted">AI drafting is switched off on this server.</p><button class="btn primary" id="manualBtn">Fill in the card</button>`}
+    </div><aside class="panel"><h3>Why bother?</h3><p class="muted small" style="margin:0">Around 280 engineers can find your work instead of rebuilding it. You get credit (“used by 4 teams”), and people who depend on it hear about breaking releases automatically.</p></aside></div>`;
+  let src = 'gitlab';
+  $$('[data-src]').forEach(b => b.addEventListener('click', () => {
+    src = b.dataset.src; $$('[data-src]').forEach(x => x.setAttribute('aria-selected', x === b));
+    $('#srcGitlab').hidden = src !== 'gitlab'; $('#srcText').hidden = src !== 'text';
+  }));
+  $('#manualBtn').addEventListener('click', () => renderForm({ tags: {}, links: {} }, {}));
+  $('#draftBtn')?.addEventListener('click', ev => busy(ev.currentTarget, async () => {
+    const body = src === 'gitlab'
+      ? { gitlab_project: $('#proj').value.trim().replace(/^https?:\/\/[^/]+\//, '').replace(/\/-\/.*$/, '').replace(/\.git$/, '') }
+      : { text: $('#desc').value.trim() };
+    if (!body.gitlab_project && !body.text) throw new Error('Enter a project or a description first');
+    ev.currentTarget.querySelector('span').textContent = 'Reading and drafting…';
+    const res = await post('/ai/draft', body);
+    if (res.source?.existing_entry_id) { toast('That project is already in Contrail'); location.hash = '#/entry/' + res.source.existing_entry_id; return; }
+    renderForm({ ...res.draft, owner_username: S.me.username, owner_name: S.local?.name || '', owner_team: S.local?.team || '' }, { similar: res.similar, fromAi: true });
+  }));
+}
+
+function renderForm(e, { edit = false, similar = [], fromAi = false } = {}) {
+  const tax = S.tax, t = e.tags || {};
+  const chips = (cat, sel) => `<div class="tagpick" data-cat="${cat}">${tax[cat].map(v => `<button type="button" class="chip" aria-pressed="${(sel || []).includes(v)}" data-v="${v}">${label(v)}</button>`).join('')}</div>`;
+  const opt = (cat, sel) => `<select class="input" id="f_${cat}"><option value="">Choose…</option>${tax[cat].map(v => `<option value="${v}" ${v === sel ? 'selected' : ''}>${label(v)}</option>`).join('')}</select>`;
+  main().innerHTML = `
+    <div class="page-head"><div><span class="kicker">${edit ? 'Edit entry' : fromAi ? 'AI draft: check it' : 'New entry'}</span><h1>${edit ? esc(e.name) : 'Catalog card'}</h1></div></div>
+    ${similar.length ? `<div class="banner">${icon('alert')}<div><b>This looks similar to work that already exists</b>Worth a quick look, or a chat with the owner, before going further:
+      <ul>${similar.slice(0, 4).map(h => `<li><a class="link" href="#/entry/${esc(h.entry.id)}" target="_blank">${esc(h.entry.name)}</a> by ${esc(h.entry.owner_name || h.entry.owner_username)}: ${esc(h.entry.summary)}</li>`).join('')}</ul></div></div>` : ''}
+    ${fromAi && (e.ai?.questions_for_owner || []).length ? `<div class="banner info">${icon('sparkle')}<div><b>The AI wasn't sure about:</b><ul>${e.ai.questions_for_owner.map(q => `<li>${esc(q)}</li>`).join('')}</ul></div></div>` : ''}
+    <form class="form panel" id="entryForm">
+      <div class="field"><label for="f_name">Name</label><input class="input" id="f_name" required value="${esc(e.name)}"></div>
+      <div class="field"><label for="f_summary">One-line summary</label><input class="input" id="f_summary" maxlength="300" value="${esc(e.summary)}"><div class="hint">What problem it solves, in plain words. Shown on cards and in digests.</div></div>
+      <div class="field"><label for="f_problem">Problem it solves</label><input class="input" id="f_problem" value="${esc(e.problem_solved)}" placeholder="How would someone describe their need? This helps search."></div>
+      <div class="field"><label for="f_desc">Details</label><textarea class="input" id="f_desc">${esc(e.description)}</textarea></div>
+      <div class="two">
+        <div class="field"><label for="f_type">Type</label>${opt('type', t.type)}</div>
+        <div class="field"><label for="f_maturity">Maturity</label>${opt('maturity', t.maturity)}</div>
+      </div>
+      <div class="field"><label>Disciplines</label>${chips('discipline', t.discipline)}</div>
+      <div class="field"><label>Topics</label>${chips('topics', t.topics)}</div>
+      ${(e.suggested_tags || []).length ? `<div class="hint">Suggested tags not in the vocabulary yet: ${e.suggested_tags.map(esc).join(', ')}. Ask an admin to add them if they matter.</div>` : ''}
+      <div class="two">
+        <div class="field"><label for="f_owner_name">Owner name</label><input class="input" id="f_owner_name" value="${esc(e.owner_name)}"></div>
+        <div class="field"><label for="f_owner_team">Team</label><input class="input" id="f_owner_team" value="${esc(e.owner_team)}"></div>
+      </div>
+      <div class="two">
+        <div class="field"><label for="f_owner">Owner (username or email)</label><input class="input" id="f_owner" value="${esc(e.owner_username)}"></div>
+        <div class="field"><label for="f_gitlab">GitLab project</label><input class="input" id="f_gitlab" value="${esc(e.gitlab_project || '')}" placeholder="group/project"><div class="hint">Release tags on this project get summarised automatically.</div></div>
+      </div>
+      <div class="two">
+        <div class="field"><label for="f_repo">Repo link</label><input class="input" id="f_repo" value="${esc(e.links?.repo || '')}"></div>
+        <div class="field"><label for="f_docs">Docs / Confluence link</label><input class="input" id="f_docs" value="${esc(e.links?.docs || '')}"></div>
+      </div>
+      <div class="two">
+        <div class="field"><label for="f_pkgs">Package names</label><input class="input" id="f_pkgs" value="${esc((e.package_names || []).join(', '))}"><div class="hint">pip/npm/conda names people install it by. Used to find who depends on it.</div></div>
+        <div class="field"><label for="f_deps">Built on (entry ids)</label><input class="input" id="f_deps" value="${esc((e.depends_on || []).join(', '))}"></div>
+      </div>
+      <fieldset class="field vis" id="visField"><legend>Who can see this?</legend>
+        <div class="vis-opts">
+          <label class="vis-opt"><input type="radio" name="vis" value="common" ${e.visibility !== 'restricted' ? 'checked' : ''}><span>${icon('globe')}<b>Everyone</b><small>Common: the whole org can find and reuse it</small></span></label>
+          <label class="vis-opt ${canRestrict() ? '' : 'disabled'}"><input type="radio" name="vis" value="restricted" ${e.visibility === 'restricted' ? 'checked' : ''} ${canRestrict() ? '' : 'disabled'}><span>${icon('lock')}<b>Only certain teams</b><small>Restricted: hidden from everyone else, including search and the AI</small></span></label>
+        </div>
+        <div id="visTenants" ${e.visibility === 'restricted' ? '' : 'hidden'}>
+          ${(() => {
+            const opts = [...shareable(), ...S.tenants.filter(t => (e.tenants || []).includes(t.id) && !shareable().includes(t))];
+            return opts.length ? ['functional', 'program', 'group'].map(k => opts.filter(t => t.kind === k)).filter(g => g.length).map(g =>
+              `<div class="hint" style="margin:10px 0 4px">${esc(KIND[g[0].kind])}s</div><div class="tagpick">${g.map(t => `<button type="button" class="chip" data-tenant="${esc(t.id)}" aria-pressed="${(e.tenants || []).includes(t.id)}">${esc(t.name)}</button>`).join('')}</div>`).join('')
+              : '<div class="hint">You are not in any teams or programs yet, so only you (and admins) will see it.</div>';
+          })()}
+          <div class="hint">Pick none to keep it to yourself. You can only share with teams you belong to.</div>
+        </div>
+        ${canRestrict() ? '' : '<div class="hint">Restricting needs company sign-in (SSO). Ask your admin, or keep the card common and put sensitive details behind the access note.</div>'}
+      </fieldset>
+      <div class="field"><label for="f_access">Access note</label><input class="input" id="f_access" value="${esc(e.access_note || '')}" placeholder="e.g. Export controlled: summary only, ask owner for access"><div class="hint">Never paste controlled data into a card. Link to the system that enforces access instead.</div></div>
+      <div class="row">
+        ${edit ? '<button class="btn primary" type="submit" data-act="save">Save changes</button>'
+          : '<button class="btn primary" type="submit" data-act="publish">Publish</button><button class="btn ghost" type="submit" data-act="draft">Save as draft</button>'}
+        <span class="spacer"></span><a class="link" href="${edit ? '#/entry/' + esc(e.id) : '#/'}">Cancel</a>
+      </div>
+    </form>`;
+  $$('.tagpick .chip').forEach(c => c.addEventListener('click', () => c.setAttribute('aria-pressed', c.getAttribute('aria-pressed') !== 'true')));
+  $$('input[name="vis"]').forEach(r => r.addEventListener('change', () => { $('#visTenants').hidden = $('input[name="vis"]:checked').value !== 'restricted'; }));
+  let act = 'publish';
+  $$('#entryForm [data-act]').forEach(b => b.addEventListener('click', () => { act = b.dataset.act; }));
+  $('#entryForm').addEventListener('submit', ev => {
+    ev.preventDefault();
+    const picked = cat => $$(`.tagpick[data-cat="${cat}"] .chip[aria-pressed="true"]`).map(c => c.dataset.v);
+    const list = id => $(id).value.split(',').map(x => x.trim()).filter(Boolean);
+    const body = {
+      name: $('#f_name').value.trim(), summary: $('#f_summary').value.trim(), problem_solved: $('#f_problem').value.trim(),
+      description: $('#f_desc').value.trim(), owner_name: $('#f_owner_name').value.trim(), owner_team: $('#f_owner_team').value.trim(),
+      owner_username: $('#f_owner').value.trim(), gitlab_project: $('#f_gitlab').value.trim() || null,
+      links: { ...(e.links || {}), repo: $('#f_repo').value.trim(), docs: $('#f_docs').value.trim() },
+      package_names: list('#f_pkgs'), depends_on: list('#f_deps'), access_note: $('#f_access').value.trim(),
+      visibility: $('input[name="vis"]:checked')?.value || 'common',
+      tenants: $('input[name="vis"]:checked')?.value === 'restricted' ? $$('[data-tenant][aria-pressed="true"]').map(c => c.dataset.tenant) : [],
+      tags: { type: $('#f_type').value || null, maturity: $('#f_maturity').value || null, discipline: picked('discipline'), topics: picked('topics') },
+    };
+    busy(ev.submitter, async () => {
+      if (S.local && body.owner_team && !S.local.team) { S.local.team = body.owner_team; LS.set('me', S.local); }
+      let saved;
+      if (edit) saved = await api('PATCH', `/entries/${e.id}`, body);
+      else saved = await post('/entries', { ...body, publish: act === 'publish', ai: e.ai || undefined, suggested_tags: e.suggested_tags || undefined, gitlab_project_id: e.gitlab_project_id || undefined });
+      toast(edit ? 'Saved' : act === 'publish' ? 'Published. Thanks for sharing!' : 'Draft saved');
+      location.hash = '#/entry/' + saved.id; refreshInbox();
+    });
+  });
+}
+
+/* ------------------------------------------------------------------ me */
+async function loadFollows() { if (!S.follows) S.follows = await get('/me/follows'); return S.follows; }
+
+async function viewMe() {
+  setTab('me');
+  if (needSignIn()) { main().innerHTML = '<div class="empty"><h3>Who are you?</h3><p>Sign in to see your drafts, approvals and what you follow.</p></div>'; return; }
+  loading();
+  const [inbox, follows, mine] = await Promise.all([get('/me/inbox'), loadFollows(), get('/entries?mine=true&status=all&limit=100')]);
+  const tax = S.tax;
+  const sel = new Set(follows.tags);
+  const group = cat => `<div class="field"><label>${label(cat)}</label><div class="tagpick">${tax[cat].map(v => `<button type="button" class="chip" data-t="${cat}:${v}" aria-pressed="${sel.has(cat + ':' + v)}">${label(v)}</button>`).join('')}</div></div>`;
+  main().innerHTML = `
+    <div class="page-head"><div><span class="kicker">${esc(S.me.username)}</span><h1>My stuff</h1></div></div>
+    <div class="grid-2"><div>
+      <div class="panel"><h3>${icon('check')} Waiting for you</h3>
+        ${inbox.drafts.length || inbox.releases.length ? `
+          ${inbox.drafts.length ? `<p class="small muted" style="margin:0 0 8px">Drafted cards to confirm:</p><div class="cards">${inbox.drafts.map(card).join('')}</div>` : ''}
+          ${inbox.releases.length ? `<p class="small muted" style="margin:16px 0 8px">Release notes to approve:</p>${inbox.releases.map(relRow).join('')}` : ''}`
+        : '<p class="muted small" style="margin:0">All caught up.</p>'}
+      </div>
+      <div class="panel"><h3>${icon('tag')} What I follow</h3>
+        <p class="small muted" style="margin-top:0">New entries and releases with these tags go in your weekly digest.</p>
+        ${group('discipline')}${group('topics')}
+        <label class="row small" style="margin-top:6px"><input type="checkbox" id="digestOn" ${follows.digest ? 'checked' : ''}> Email me the weekly digest</label>
+        <div class="row" style="margin-top:12px"><button class="btn primary sm" id="saveFollows">Save</button><button class="btn ghost sm" id="previewDigest">Preview this week</button></div>
+        <div id="digestPreview"></div>
+      </div>
+    </div><aside>
+      <div class="panel"><h3>My entries</h3>${mine.results.length ? `<ul class="mini-list">${mine.results.map(h => `<li><a href="#/entry/${esc(h.entry.id)}">${esc(h.entry.name)}</a><div class="small muted">${esc(h.entry.status)} · used by ${h.entry.usage_count}</div></li>`).join('')}</ul>` : '<p class="muted small">Nothing yet. <a class="link" href="#/add">Share something</a>.</p>'}</div>
+      <div class="panel"><h3>${icon('users')} My teams &amp; programs</h3>
+        ${(() => {
+          const mine = S.tenants.filter(t => t.is_member);
+          const oooUrl = (S.apps || []).find(a => a.id === 'elsewhere')?.url;
+          if (!mine.length) return `<p class="small muted" style="margin:0">${S.me.source === 'browser' && S.me.restricted_requires_sso ? 'Team membership comes from company sign-in (SSO).' : 'You are not in any teams or programs yet.'}</p>`;
+          return ['functional', 'program', 'group'].map(k => mine.filter(t => t.kind === k)).filter(g => g.length).map(g => `<div class="hint" style="margin:6px 0 2px">${esc(KIND[g[0].kind])}s</div>
+            <ul class="mini-list">${g.map(t => `<li><a href="#/?tenant=${esc(t.id)}">${esc(t.name)}</a><div class="small muted">${t.member_count} ${t.member_count === 1 ? 'member' : 'members'}${t.my_role === 'admin' ? ' · you manage it' : ''}${oooUrl ? ` · <a class="link" href="${esc(oooUrl)}#/team" data-ooo-group="${esc(t.id)}">who's out</a>` : ''}</div></li>`).join('')}</ul>`).join('');
+        })()}
+        ${S.tenants.some(t => t.can_manage) ? '<button class="link small" id="manageTeams" style="margin-top:8px">Manage teams &amp; members</button>' : ''}</div>
+      <div class="panel"><h3>Signed in as</h3><p class="small" style="margin:0">${esc(S.me.username)} <span class="faint">(${esc(S.me.source)})</span></p>
+        ${S.me.source === 'browser' ? '<button class="link small" id="changeMe">Change</button>' : ''}</div>
+      <div class="panel"><h3>Build on Contrail</h3><p class="small muted" style="margin:0 0 8px">Everything here is available through the REST API, with signed webhooks for new entries and releases.</p><a class="link small" href="api/docs" target="_blank">API docs →</a></div>
+    </aside></div>`;
+  $$('[data-t]').forEach(c => c.addEventListener('click', () => c.setAttribute('aria-pressed', c.getAttribute('aria-pressed') !== 'true')));
+  $('#saveFollows').addEventListener('click', ev => busy(ev.currentTarget, async () => {
+    S.follows = await api('PUT', '/me/follows', { ...follows, tags: $$('[data-t][aria-pressed="true"]').map(c => c.dataset.t), digest: $('#digestOn').checked });
+    toast('Saved');
+  }));
+  $('#previewDigest').addEventListener('click', ev => busy(ev.currentTarget, async () => {
+    const d = await get('/me/digest-preview');
+    $('#digestPreview').innerHTML = d.items?.length ? `<ul class="mini-list" style="margin-top:14px">${d.items.map(i => `<li><a href="${esc(i.url.replace(/^.*#/, '#'))}">${esc(i.title)}</a><div class="small muted">${i.breaking ? '⚠️ breaking · ' : ''}${esc(i.text)}</div></li>`).join('')}</ul>` : '<p class="small muted">Nothing new this week for your tags (save them first).</p>';
+  }));
+  $('#changeMe')?.addEventListener('click', () => profileDialog(false));
+  $('#manageTeams')?.addEventListener('click', () => teamsDialog());
+  // Elsewhere reads the same 'ooo.group' key, so this opens its calendar filtered to that team or program.
+  $$('[data-ooo-group]').forEach(a => a.addEventListener('click', () => LS.set('group', a.dataset.oooGroup)));
+}
+
+/* Admins and team admins: members, plus (admins) new teams/programs. */
+async function teamsDialog(sel) {
+  const d = $('#dlg');
+  const manageable = S.tenants.filter(t => t.can_manage);
+  sel = sel || manageable[0]?.id;
+  const t = sel ? await get(`/tenants/${encodeURIComponent(sel)}`) : null;
+  d.innerHTML = `<form method="dialog" class="body form" style="min-width:min(520px,90vw)">
+    <h2>Teams &amp; programs</h2>
+    <div class="field"><select class="input" id="tSel">${manageable.map(x => `<option value="${esc(x.id)}" ${x.id === sel ? 'selected' : ''}>${esc(x.name)} · ${esc(KIND[x.kind])}</option>`).join('')}</select></div>
+    ${t ? `<p class="small muted" style="margin:0 0 6px">${esc(t.description || '')}${(t.sso_groups || []).length ? ` · synced from SSO groups: ${t.sso_groups.map(esc).join(', ')}` : ''}</p>
+      <ul class="mini-list">${(t.members || []).map(m => `<li class="row"><span>${esc(m.username)}</span><span class="faint small">${esc(m.role)}${m.source === 'sso' ? ' · SSO' : ''}</span><span class="spacer"></span>${m.source === 'manual' ? `<button type="button" class="link small" data-rm="${esc(m.username)}">Remove</button>` : ''}</li>`).join('') || '<li class="muted small">No members yet.</li>'}</ul>
+      <div class="row" style="margin-top:10px"><input class="input" id="tAdd" placeholder="username or email" style="flex:1"><select class="input" id="tRole" style="width:auto"><option value="member">member</option><option value="admin">admin</option></select><button type="button" class="btn primary sm" id="tAddBtn">Add</button></div>` : ''}
+    ${S.me.is_admin ? `<details style="margin-top:18px"><summary class="small">New team or program</summary>
+      <div class="two" style="margin-top:10px"><input class="input" id="nId" placeholder="id, e.g. program-heron"><input class="input" id="nName" placeholder="Name"></div>
+      <div class="two" style="margin-top:8px"><select class="input" id="nKind"><option value="functional">Functional team</option><option value="program">Program</option><option value="group">Group</option></select><input class="input" id="nSso" placeholder="SSO groups (comma separated)"></div>
+      <label class="row small" style="margin-top:8px"><input type="checkbox" id="nPriv"> Hide the member list from non-members</label>
+      <button type="button" class="btn sm" id="nBtn" style="margin-top:8px">Create</button></details>` : ''}
+    <div class="row" style="margin-top:18px"><span class="spacer"></span><button class="btn ghost">Close</button></div></form>`;
+  if (!d.open) d.showModal();
+  const reload = async id => { S.tenants = await get('/tenants'); teamsDialog(id); };
+  $('#tSel')?.addEventListener('change', ev => teamsDialog(ev.target.value));
+  $('#tAddBtn')?.addEventListener('click', ev => busy(ev.currentTarget, async () => {
+    const u = $('#tAdd').value.trim(); if (!u) return;
+    await api('PUT', `/tenants/${encodeURIComponent(sel)}/members/${encodeURIComponent(u)}`, { role: $('#tRole').value });
+    toast('Added'); reload(sel);
+  }));
+  $$('[data-rm]').forEach(b => b.addEventListener('click', () => busy(b, async () => {
+    await api('DELETE', `/tenants/${encodeURIComponent(sel)}/members/${encodeURIComponent(b.dataset.rm)}`); reload(sel);
+  })));
+  $('#nBtn')?.addEventListener('click', ev => busy(ev.currentTarget, async () => {
+    const x = await post('/tenants', { id: $('#nId').value.trim(), name: $('#nName').value.trim(), kind: $('#nKind').value,
+      private_members: $('#nPriv').checked, sso_groups: $('#nSso').value.split(',').map(v => v.trim()).filter(Boolean) });
+    toast('Created'); reload(x.id);
+  }));
+}
+
+async function refreshInbox() {
+  if (!S.me?.username) return;
+  try {
+    const i = await get('/me/inbox');
+    const n = i.drafts.length + i.releases.length;
+    $('#inboxBadge').hidden = !n; $('#inboxBadge').textContent = n;
+  } catch { /* ignore */ }
+}
+
+/* ------------------------------------------------------------------ dialogs */
+function profileDialog(required) {
+  if (S.me?.source === 'proxy' || S.me?.source === 'api') return;
+  const d = $('#dlg');
+  d.innerHTML = `<form class="body form" method="dialog" id="pf"><h2>Who are you?</h2>
+    <p class="muted small" style="margin:0">Shared with the other team tools (like Elsewhere) on this server. ${required ? 'Needed to share work, follow tags and approve releases.' : ''}</p>
+    <div class="field"><label for="pName">Name</label><input class="input" id="pName" required value="${esc(S.local?.name || '')}"></div>
+    <div class="field"><label for="pEmail">Work email</label><input class="input" id="pEmail" type="email" required value="${esc(S.local?.email || '')}"></div>
+    <div class="field"><label for="pTeam">Team</label><input class="input" id="pTeam" value="${esc(S.local?.team || '')}" placeholder="e.g. Loads"></div>
+    <div class="row"><button class="btn primary" value="ok">Save</button><button class="btn ghost" value="cancel" formnovalidate>Not now</button></div></form>`;
+  d.showModal();
+  $('#pf').addEventListener('submit', ev => {
+    if (ev.submitter?.value !== 'ok') return;
+    S.local = { ...(S.local || {}), name: $('#pName').value.trim(), email: $('#pEmail').value.trim().toLowerCase(), team: $('#pTeam').value.trim() };
+    LS.set('me', S.local); S.follows = null;
+    boot().then(route);
+  });
+}
+
+function themeDialog() {
+  const d = $('#dlg');
+  const cur = document.documentElement.dataset.theme;
+  d.innerHTML = `<div class="body"><h2>Theme</h2><p class="muted small" style="margin-top:0">Shared with Elsewhere.</p><div class="theme-grid" role="radiogroup">
+    ${THEMES.map(([id, n]) => `<button data-theme="${id}" role="radio" aria-checked="${id === cur}"><i></i>${n}</button>`).join('')}</div>
+    <div class="row" style="margin-top:16px"><button class="btn ghost" id="closeDlg">Done</button></div></div>`;
+  d.showModal();
+  $$('.theme-grid button', d).forEach(b => b.addEventListener('click', () => {
+    document.documentElement.dataset.theme = b.dataset.theme; LS.set('theme', b.dataset.theme);
+    $$('.theme-grid button', d).forEach(x => x.setAttribute('aria-checked', x === b));
+  }));
+  $('#closeDlg').addEventListener('click', () => d.close());
+}
+
+/* ------------------------------------------------------------------ toolset switcher */
+async function loadSwitcher() {
+  try {
+    const res = await fetch('/toolset/apps.json', { cache: 'no-cache' });
+    if (!res.ok) return;
+    const apps = (await res.json()).apps || [];
+    S.apps = apps;
+    const others = apps.filter(a => a.id !== 'contrail');
+    others.push({ name: 'All tools', url: '/', description: 'Toolset home' });
+    if (!others.length) return;
+    $('#switcher').innerHTML = others.map(a => `<a href="${esc(a.url)}" title="${esc(a.description || '')}">${esc(a.name)}</a>`).join('');
+    $('#switcher').hidden = false;
+  } catch { /* standalone install: no switcher */ }
+}
+
+/* ------------------------------------------------------------------ router + boot */
+function route() {
+  const h = location.hash.replace(/^#\/?/, '');
+  const [path, query] = h.split('?');
+  const params = new URLSearchParams(query || '');
+  const [a, b] = path.split('/');
+  window.scrollTo(0, 0);
+  const go = { '': () => viewDiscover(params), entry: () => viewEntry(decodeURIComponent(b)), releases: () => viewReleases(params),
+    release: () => viewRelease(b), add: () => viewAdd(params), me: () => viewMe() }[a] || (() => viewDiscover(params));
+  Promise.resolve(go()).catch(e => { toast(e.message, true); });
+}
+
+async function boot() {
+  S.me = await get('/me');
+  if (!S.tax) S.tax = await get('/taxonomy');
+  S.tenants = await get('/tenants').catch(() => []);
+  document.title = S.me.app_title || 'Contrail';
+  $('#appTitle').textContent = S.me.app_title || 'Contrail';
+  const who = S.local?.name || S.me.username;
+  $('#profileBtn').innerHTML = `<span class="av">${esc(initials(who))}</span>`;
+  $('#profileBtn').title = S.me.username ? `Signed in as ${S.me.username}` : 'Tell us who you are';
+  refreshInbox();
+}
+
+$$('.ic-slot').forEach(el => { el.outerHTML = icon(el.dataset.icon); });
+$('#themeBtn').innerHTML = icon('palette');
+$('#themeBtn').addEventListener('click', themeDialog);
+$('#profileBtn').addEventListener('click', () => (S.me?.username ? (location.hash = '#/me') : profileDialog(false)));
+window.addEventListener('hashchange', route);
+boot().then(async () => { await loadSwitcher(); route(); }).catch(e => { main().innerHTML = `<div class="empty"><h3>Can't reach the Contrail API</h3><p>${esc(e.message)}</p></div>`; });
