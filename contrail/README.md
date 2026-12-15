@@ -54,8 +54,9 @@ All settings are environment variables (see `.env.example` at the repo root).
 | Area | Variables |
 |---|---|
 | App | `CONTRAIL_TITLE`, `CONTRAIL_ORG`, `CONTRAIL_PUBLIC_URL`, `DATABASE_URL` (SQLite or `postgresql+psycopg://`), `CONTRAIL_TAXONOMY` |
-| Identity | `CONTRAIL_TRUSTED_PROXIES`, `CONTRAIL_TRUSTED_USER_HEADER` (X-Remote-User), `CONTRAIL_TRUSTED_GROUPS_HEADER` (X-Remote-Groups), `CONTRAIL_EMAIL_DOMAIN`, `CONTRAIL_ADMINS`, `CONTRAIL_ALLOW_BROWSER_IDENTITY`, `CONTRAIL_RESTRICTED_REQUIRES_SSO`, `CONTRAIL_BOOTSTRAP_API_KEY`, `CONTRAIL_CORS_ORIGINS` |
+| Identity | `CONTRAIL_TRUSTED_PROXIES`, `CONTRAIL_TRUSTED_USER_HEADER` (X-Remote-User), `CONTRAIL_TRUSTED_GROUPS_HEADER` (X-Remote-Groups), `CONTRAIL_EMAIL_DOMAIN`, `CONTRAIL_ADMINS`, `CONTRAIL_ADMIN_GROUPS`, `CONTRAIL_ALLOW_BROWSER_IDENTITY`, `CONTRAIL_RESTRICTED_REQUIRES_SSO`, `CONTRAIL_BOOTSTRAP_API_KEY`, `CONTRAIL_CORS_ORIGINS` |
 | AI | `LLM_PROVIDER` (`litellm`, `azure`, `fake`, `off`), `LITELLM_BASE_URL`, `LITELLM_API_KEY`, `LLM_MODEL`, `EMBEDDING_MODEL`, `AZURE_OPENAI_*` (empty key = Entra ID), `CONTRAIL_CA_BUNDLE` |
+| Directory | `CONTRAIL_DIRECTORY_FILE`, `CONTRAIL_DIRECTORY_LOCKED`; program AI keys as `AI_KEY_*` |
 | GitLab | `GITLAB_URL`, `GITLAB_TOKEN`, `GITLAB_WEBHOOK_SECRET`, `RELEASE_TAG_PATTERN`, `RELEASE_NOTES_MODE` (`draft`/`publish`), `TRACK_UNTRACKED_PROJECTS`, `OPEN_DEPENDENT_ISSUES` |
 | Notifications | `TEAMS_WEBHOOK_URL`, `CONTRAIL_NOTIFY_HOOK` (same mailer hook as Elsewhere), `DIGEST_WEEKDAY`, `DIGEST_HOUR`, `STALE_AFTER_DAYS` |
 
@@ -83,6 +84,36 @@ People belong to a **functional team** (their org chart home) and to one or more
 ![Who can see this](docs/who-can-see-this.jpg)
 
 ![Restricted card](docs/restricted-entry.jpg)
+
+## AI per team and program
+
+Some programs have their own approved AI (for example an Azure OpenAI deployment inside the program's enclave), and their data must not go to the company-wide one. Contrail handles this with **AI connections**:
+
+- The **default AI** comes from the server settings (`LLM_PROVIDER` …) and handles every card everyone can see.
+- Each extra AI lists the teams and programs it is **cleared for**. A restricted card is only sent to an AI cleared for *all* of its teams. If there is none, nothing is sent: people fill the card in themselves, release notes are built from merge request titles, and the card is found by keyword search.
+- A team can name a preferred AI (`ai`), and **GitLab groups** (`gitlab_groups`), so repos under `programs/falcon` start as Falcon-only cards and their release notes are written by Falcon's AI.
+- Search embeddings are kept per AI, so a program's vectors are only ever made by its own model.
+- Ask (the search box) answers with the default AI from the cards it is allowed to read, and says how many restricted matches it skipped. Pick a team in the filter to ask with that team's AI.
+- The weekly digest's AI intro is only written when none of its items are restricted.
+- Keys are never stored in Contrail. DevOps sets them as `AI_KEY_*` environment variables and the AI connection names the variable.
+
+Users see this where it matters: the draft page asks *who is it for?* and says which AI will read it, the card's page says which AI reads it, and the form's *Who can see it?* step warns when no AI is cleared for the teams chosen.
+
+![Admin](docs/admin.jpg)
+
+## Admins and DevOps
+
+- **Admins** are named in `CONTRAIL_ADMINS` or, better, are members of an AD group in `CONTRAIL_ADMIN_GROUPS` (needs SSO). They get the **Admin** page: teams and programs, the AD groups that fill them, team admin groups, GitLab groups, and AI connections (with a *Test* button).
+- **Team admins** come from each team's `admin_sso_groups`; they can add people by hand (e.g. a contractor not in AD yet).
+- **Config as code**: DevOps can keep the whole setup in a YAML file (`config/directory.example.yaml`) and set `CONTRAIL_DIRECTORY_FILE`. It is applied at startup and by *Reload file* on the Admin page; anything defined in it is read-only in the UI, and `CONTRAIL_DIRECTORY_LOCKED=true` stops anything being added outside it. *Download directory.yaml* on the Admin page exports a setup built in the UI, to move it into git.
+
+```bash
+contrail directory check config/directory.yaml   # validate in CI before merging
+contrail directory sync                         # apply CONTRAIL_DIRECTORY_FILE now
+contrail directory export directory.yaml        # current setup as a file
+```
+
+Admin API (admin scope): `GET/POST /admin/ai-connections`, `PATCH/DELETE /admin/ai-connections/{id}`, `POST /admin/ai-connections/{id}/test`, `GET /admin/overview`, `POST /admin/directory/reload`, `GET /admin/directory/export`, `POST /admin/run/reembed`.
 
 ## REST API
 

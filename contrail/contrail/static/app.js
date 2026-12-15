@@ -196,8 +196,11 @@ async function viewDiscover(params) {
     if (!q || !S.me?.ai) return run();
     $('#answer').innerHTML = `<div class="answer"><span class="kicker">${icon('sparkle')} Thinking…</span><p class="muted">Reading the closest matches.</p></div>`;
     await busy($('#askBtn'), async () => {
-      const r = await post('/ai/ask', { question: q });
-      $('#answer').innerHTML = `<div class="answer"><span class="kicker">${icon('sparkle')} ${r.ai ? 'Answer' : 'Closest matches'}</span><p>${esc(r.answer)}</p></div>`;
+      const tenant = $('#fTenant')?.value || '';
+      const r = await post('/ai/ask', { question: q, ...(tenant ? { tenant } : {}) });
+      const by = r.ai && r.ai_connection ? ` · ${esc(r.ai_connection)}` : '';
+      const skipped = r.not_read ? `<p class="small faint" style="margin:6px 0 0">${icon('lock')} ${r.not_read} restricted ${r.not_read === 1 ? 'match is' : 'matches are'} listed below but ${r.not_read === 1 ? 'wasn\'t' : 'weren\'t'} read by this AI.${tenant ? '' : ' Pick a team above to ask with its own AI.'}</p>` : '';
+      $('#answer').innerHTML = `<div class="answer"><span class="kicker">${icon('sparkle')} ${r.ai ? 'Answer' : 'Closest matches'}${by}</span><p>${esc(r.answer)}</p>${skipped}</div>`;
       if (r.entries.length) $('#results').innerHTML = `<div class="cards">${r.entries.map(card).join('')}</div>`;
     });
   });
@@ -242,7 +245,8 @@ async function viewEntry(id) {
       Check the details, fix anything that's off, then publish so others can find it.
       ${(e.ai.questions_for_owner || []).length ? `<ul>${e.ai.questions_for_owner.map(q => `<li>${esc(q)}</li>`).join('')}</ul>` : ''}</div></div>` : ''}
     ${e.status === 'archived' ? '<div class="banner">This entry is archived.</div>' : ''}
-    ${e.visibility === 'restricted' ? `<div class="banner info restricted">${icon('lock')}<div><b>Restricted</b>Only ${(e.tenants || []).length ? 'members of ' + e.tenants.map(t => `<b class="inline">${esc(tenantName(t))}</b>`).join(', ') + ', the owner' : 'the owner'} and admins can see this. It won't appear in anyone else's search, digests or alerts.</div></div>` : ''}
+    ${e.visibility === 'restricted' ? `<div class="banner info restricted">${icon('lock')}<div><b>Restricted</b>Only ${(e.tenants || []).length ? 'members of ' + e.tenants.map(t => `<b class="inline">${esc(tenantName(t))}</b>`).join(', ') + ', the owner' : 'the owner'} and admins can see this. It won't appear in anyone else's search, digests or alerts.
+      ${e.ai_route ? (e.ai_route.available ? `Only <b class="inline">${esc(e.ai_route.name)}</b>, which is cleared for ${(e.tenants || []).length > 1 ? 'all of these teams' : 'this team'}, reads it.` : 'No AI reads it: none is cleared for ' + ((e.tenants || []).length > 1 ? 'all of these teams' : 'this team') + '.') : ''}</div></div>` : ''}
     <div class="grid-2">
       <article>
         <div class="detail-head"><div style="flex:1;min-width:260px">
@@ -277,6 +281,7 @@ async function viewEntry(id) {
           ${e.latest_release ? `<dt>Latest</dt><dd><a class="link" href="#/release/${e.latest_release.release_id}">${esc(e.latest_release.tag)}</a> <span class="faint small">${esc(e.latest_release.date || '')}</span></dd>` : ''}
           ${e.gitlab_project ? `<dt>GitLab</dt><dd>${esc(e.gitlab_project)}</dd>` : ''}
           ${links.map(([k, v]) => `<dt>${esc(linkLabel(k))}</dt><dd><a class="link" href="${esc(safeUrl(v))}" target="_blank" rel="noopener" title="${esc(v)}">${esc(hostOf(v))} ↗</a></dd>`).join('')}
+          ${e.ai_route && e.visibility === 'restricted' ? `<dt>AI</dt><dd>${e.ai_route.available ? esc(e.ai_route.name) : '<span class="faint">None cleared</span>'}</dd>` : ''}
           <dt>Used by</dt><dd>${e.usage_count} ${e.usage_count === 1 ? 'person' : 'people'}${e.usage_teams ? `, ${e.usage_teams} teams` : ''}</dd>
           <dt>Updated</dt><dd>${ago(e.updated_at)}</dd>
         </dl>
@@ -377,6 +382,7 @@ async function viewAdd(params) {
     const e = await get(`/entries/${encodeURIComponent(editId)}`);
     return renderForm(e, { edit: true });
   }
+  const audienceOpts = canRestrict() ? shareable() : [];
   main().innerHTML = `
     <div class="page-head"><div><span class="kicker">Share your work</span><h1>What did you build?</h1></div></div>
     <div class="grid-2"><div class="panel">
@@ -384,6 +390,8 @@ async function viewAdd(params) {
       <div class="tabs-inline" role="tablist"><button role="tab" aria-selected="true" data-src="gitlab">${icon('git')} GitLab project</button><button role="tab" aria-selected="false" data-src="text">Describe it</button></div>
       <div id="srcGitlab" class="field"><label for="proj">Project path or URL</label><input class="input" id="proj" placeholder="aero/tools/wt-convert"><div class="hint">Contrail reads the README, layout, dependency files and recent commits.</div></div>
       <div id="srcText" class="field" hidden><label for="desc">Describe it, or paste a Confluence page or slide notes</label><textarea class="input" id="desc" placeholder="I wrote a MATLAB script that takes 6-DOF sim telemetry and makes the standard quick-look plots as a PDF…"></textarea></div>
+      ${audienceOpts.length ? `<div class="field" style="margin-top:14px"><label for="aud">Who is it for?</label><select class="input" id="aud"><option value="">Everyone</option>
+        ${audienceOpts.map(t => `<option value="${esc(t.id)}">${esc(t.name)} only</option>`).join('')}</select><div class="hint" id="audHint"></div></div>` : ''}
       <div class="row" style="margin-top:14px"><button class="btn primary" id="draftBtn">${icon('sparkle')}<span>Draft it for me</span></button><span class="spacer"></span><button class="link" id="manualBtn">Or fill it in yourself</button></div>`
       : `<p class="muted">AI drafting is switched off on this server.</p><button class="btn primary" id="manualBtn">Fill in the card</button>`}
     </div><aside class="panel"><h3>Why bother?</h3><p class="muted small" style="margin:0">Around 280 engineers can find your work instead of rebuilding it. You get credit (“used by 4 teams”), and people who depend on it hear about breaking releases automatically.</p></aside></div>`;
@@ -392,15 +400,27 @@ async function viewAdd(params) {
     src = b.dataset.src; $$('[data-src]').forEach(x => x.setAttribute('aria-selected', x === b));
     $('#srcGitlab').hidden = src !== 'gitlab'; $('#srcText').hidden = src !== 'text';
   }));
-  $('#manualBtn').addEventListener('click', () => renderForm({ tags: {}, links: {} }, {}));
+  const audHint = () => {
+    const t = S.tenants.find(x => x.id === $('#aud')?.value);
+    if (!$('#audHint')) return;
+    $('#audHint').innerHTML = !t ? (S.me.ai_common ? 'Drafted by the company AI. Program-only work? Pick the program so its own AI reads it.' : 'There is no AI for work everyone can see on this server.')
+      : t.ai?.available ? `${icon('lock')} Kept to ${esc(t.name)} and drafted by <b>${esc(t.ai.name)}</b>, which is cleared for it.`
+      : `${icon('alert')} No AI is cleared for ${esc(t.name)} yet, so nothing will be sent to an AI. Fill it in yourself instead.`;
+    $('#draftBtn').disabled = t ? !t.ai?.available : !S.me.ai_common;
+  };
+  $('#aud')?.addEventListener('change', audHint);
+  if ($('#draftBtn')) audHint();
+  $('#manualBtn').addEventListener('click', () => { const a = $('#aud')?.value; renderForm({ tags: {}, links: {}, ...(a ? { visibility: 'restricted', tenants: [a] } : {}) }, {}); });
   $('#draftBtn')?.addEventListener('click', ev => busy(ev.currentTarget, async () => {
     const body = src === 'gitlab'
       ? { gitlab_project: $('#proj').value.trim().replace(/^https?:\/\/[^/]+\//, '').replace(/\/-\/.*$/, '').replace(/\.git$/, '') }
       : { text: $('#desc').value.trim() };
+    if ($('#aud')?.value) body.tenants = [$('#aud').value];
     if (!body.gitlab_project && !body.text) throw new Error('Enter a project or a description first');
     ev.currentTarget.querySelector('span').textContent = 'Reading and drafting…';
     const res = await post('/ai/draft', body);
     if (res.source?.existing_entry_id) { toast('That project is already in Contrail'); location.hash = '#/entry/' + res.source.existing_entry_id; return; }
+    if (res.ai?.connection && res.ai.connection !== 'default') toast(`Drafted by ${res.ai.name}`);
     renderForm({ ...res.draft, owner_username: S.me.username, owner_name: S.local?.name || '', owner_team: S.local?.team || '' }, { similar: res.similar, fromAi: true });
   }));
 }
@@ -473,13 +493,14 @@ function renderForm(e, { edit = false, similar = [], fromAi = false } = {}) {
       <section class="fsec"><h2><span class="num">3</span>Who can see it?</h2>
         <div class="vis-opts">
           <label class="vis-opt"><input type="radio" name="vis" value="common" ${e.visibility !== 'restricted' ? 'checked' : ''}><span>${icon('globe')}<b>Everyone</b><small>The whole org can find and reuse it</small></span></label>
-          <label class="vis-opt ${canRestrict() ? '' : 'disabled'}"><input type="radio" name="vis" value="restricted" ${e.visibility === 'restricted' ? 'checked' : ''} ${canRestrict() ? '' : 'disabled'}><span>${icon('lock')}<b>Only certain teams</b><small>Hidden from everyone else, including search and the AI</small></span></label>
+          <label class="vis-opt ${canRestrict() ? '' : 'disabled'}"><input type="radio" name="vis" value="restricted" ${e.visibility === 'restricted' ? 'checked' : ''} ${canRestrict() ? '' : 'disabled'}><span>${icon('lock')}<b>Only certain teams</b><small>Hidden from everyone else. Only an AI cleared for those teams reads it</small></span></label>
         </div>
         <div id="visTenants" ${e.visibility === 'restricted' ? '' : 'hidden'}>
           ${tenantOpts.length ? ['functional', 'program', 'group'].map(k => tenantOpts.filter(x => x.kind === k)).filter(g => g.length).map(g =>
             `<div class="hint" style="margin:10px 0 4px">${esc(KIND[g[0].kind])}s</div><div class="tagpick">${g.map(x => `<button type="button" class="chip" data-tenant="${esc(x.id)}" aria-pressed="${(e.tenants || []).includes(x.id)}">${esc(x.name)}</button>`).join('')}</div>`).join('')
             : '<div class="hint">You are not in any teams or programs yet, so only you (and admins) will see it.</div>'}
           <div class="hint">Pick none to keep it to yourself. You can only share with teams you belong to.</div>
+          <div class="hint" id="visAi"></div>
         </div>
         ${canRestrict() ? '' : '<div class="hint">Restricting needs company sign-in (SSO).</div>'}
         <div class="owner-line">${icon('users')}<span>Owner: <b id="ownerShow">${esc(owner.name || owner.user)}</b>${owner.team ? ` · <span id="ownerTeamShow">${esc(owner.team)}</span>` : ''}${ownerIsMe ? ' <span class="faint">(you)</span>' : ''}</span>
@@ -549,6 +570,15 @@ function renderForm(e, { edit = false, similar = [], fromAi = false } = {}) {
   $('#moreLinks').addEventListener('click', ev => { const b = ev.target.closest('[data-drop-link]'); if (b) b.closest('.link-row').outerHTML = ''; });
   $('#ownerEdit').addEventListener('click', ev => { $('#ownerBox').hidden = false; ev.currentTarget.closest('.owner-line').hidden = true; $('#f_owner_name').focus(); });
   $$('input[name="vis"]').forEach(r => r.addEventListener('change', () => { $('#visTenants').hidden = $('input[name="vis"]:checked').value !== 'restricted'; }));
+  const visAi = () => {
+    const sel = $$('[data-tenant][aria-pressed="true"]').map(c => S.tenants.find(t => t.id === c.dataset.tenant)).filter(Boolean);
+    const none = sel.filter(t => !t.ai?.available);
+    $('#visAi').innerHTML = !sel.length ? '' : none.length ? `${icon('alert')} No AI is cleared for ${none.map(t => esc(t.name)).join(', ')}, so the AI won't summarise or tag this card.`
+      : sel.length === 1 ? `${icon('sparkle')} ${esc(sel[0].ai.name)} handles AI help for this card.`
+      : `${icon('sparkle')} AI help needs one AI cleared for all of these teams. If there isn't one, it's simply skipped.`;
+  };
+  $('#visTenants')?.addEventListener('click', ev => { if (ev.target.closest('[data-tenant]')) setTimeout(visAi); });
+  visAi();
 
   let act = edit ? 'save' : 'publish';
   $$('#entryForm [data-act]').forEach(b => b.addEventListener('click', () => { act = b.dataset.act; }));
@@ -688,6 +718,170 @@ async function teamsDialog(sel) {
   }));
 }
 
+/* ------------------------------------------------------------------ admin
+   For the people who run Contrail (admins come from AD groups set by DevOps). Teams and programs, which
+   AD and GitLab groups feed them, and which AI may read each team's restricted cards. */
+const csv = v => String(v || '').split(',').map(x => x.trim()).filter(Boolean);
+const groupChips = (list, empty = '—') => (list || []).length ? (list).map(g => `<span class="gchip">${esc(g)}</span>`).join('') : `<span class="faint">${empty}</span>`;
+const KEY_STATUS = { set: ['ok', 'Key set on server'], missing: ['bad', 'Key missing on server'], 'Entra ID (managed identity)': ['ok', 'Managed identity'],
+  'not needed': ['', 'No key needed'], 'server settings': ['', 'Key in server settings'], 'no key': ['bad', 'No key set'] };
+const PROVIDERS = { litellm: 'LiteLLM gateway', azure: 'Azure OpenAI', fake: 'Offline test AI', off: 'Switched off', env: 'Server settings' };
+
+async function viewAdmin() {
+  setTab('admin');
+  if (!S.me?.is_admin) { main().innerHTML = '<div class="empty"><h3>Admins only</h3><p>Admin rights come from an AD group your DevOps team sets up (CONTRAIL_ADMIN_GROUPS).</p></div>'; return; }
+  loading();
+  const [ov, conns, tenants] = await Promise.all([get('/admin/overview'), get('/admin/ai-connections'), get('/tenants')]);
+  S.tenants = tenants;
+  const dir = ov.directory, sync = dir.last_sync, locked = dir.locked;
+  const ro = x => x.managed || locked;
+  const noAi = tenants.filter(t => !t.ai?.available);
+  main().innerHTML = `
+    <div class="page-head"><div><span class="kicker">Admin</span><h1>Teams, AD groups and AI</h1>
+      <p class="lead" style="max-width:760px">People join teams and programs automatically from their AD groups when they sign in. Restricted cards are only ever read by an AI that is cleared for <i>every</i> team on the card; if none is, the AI isn't used and people fill the card in themselves.</p></div></div>
+
+    ${dir.file ? `<div class="banner ${sync?.error ? 'danger' : 'info'}">${icon(sync?.error ? 'alert' : 'git')}<div style="flex:1">
+        <b>${sync?.error ? 'The directory file could not be applied' : 'Managed as code by DevOps'}</b>
+        <span class="small">${esc(dir.file)}${sync?.at ? ` · applied ${ago(sync.at)}` : ''}${locked ? ' · locked: change it with a merge request' : ''}</span>
+        ${sync?.error ? `<div class="small" style="margin-top:6px">${esc(sync.error)}</div>` : ''}
+        ${(sync?.warnings || []).length ? `<ul class="small">${sync.warnings.map(w => `<li>${esc(w)}</li>`).join('')}</ul>` : ''}</div>
+        <button class="btn sm" id="reloadDir">Reload file</button></div>` : ''}
+    ${noAi.length ? `<div class="banner">${icon('alert')}<div><b>${noAi.length} ${noAi.length === 1 ? 'team has' : 'teams have'} no AI for restricted cards</b>
+      <span class="small">${noAi.slice(0, 8).map(t => esc(t.name)).join(', ')}${noAi.length > 8 ? '…' : ''}. Their members can still share; the AI just won't draft, tag or summarise their restricted work.</span></div></div>` : ''}
+
+    <section class="admin-sec">
+      <div class="row"><h2>Teams &amp; programs</h2><span class="spacer"></span>${locked ? '' : `<button class="btn primary sm" id="newTenant">${icon('plus')}<span>New team or program</span></button>`}</div>
+      <div class="table-wrap"><table class="admin-table">
+        <thead><tr><th>Name</th><th>Members from AD groups</th><th>Team admins from</th><th>GitLab groups</th><th>AI for restricted cards</th><th></th></tr></thead>
+        <tbody>${tenants.map(t => `<tr>
+          <td><b>${esc(t.name)}</b>${t.managed ? ` <span class="pill common" title="Defined in the directory file">${icon('git')}file</span>` : ''}<div class="small faint">${esc(KIND[t.kind])} · ${t.member_count} ${t.member_count === 1 ? 'person' : 'people'}${t.private_members ? ' · member list hidden' : ''}</div></td>
+          <td>${groupChips(t.sso_groups, 'manual only')}</td>
+          <td>${groupChips(t.admin_sso_groups)}</td>
+          <td>${groupChips(t.gitlab_groups)}</td>
+          <td>${t.ai?.available ? `<span class="ai-ok">${icon('check')}${esc(t.ai.name)}</span>` : '<span class="ai-none">None cleared</span>'}</td>
+          <td class="actions"><button class="link small" data-members="${esc(t.id)}">Members</button>${ro(t) ? '' : ` <button class="link small" data-edit-tenant="${esc(t.id)}">Edit</button>`}</td>
+        </tr>`).join('') || '<tr><td colspan="6" class="muted">No teams yet.</td></tr>'}</tbody></table></div>
+    </section>
+
+    <section class="admin-sec">
+      <div class="row"><h2>AI connections</h2><span class="spacer"></span>${locked ? '' : `<button class="btn primary sm" id="newConn">${icon('plus')}<span>Add an AI</span></button>`}</div>
+      <p class="muted small" style="margin:0 0 12px">For example, an Azure OpenAI deployment inside a program's enclave. Keys never go in here: DevOps puts them in an <code>AI_KEY_…</code> environment variable on the server, and you pick that name.</p>
+      <div class="conn-grid">${conns.map(c => {
+        const [kcls, ktxt] = KEY_STATUS[c.key] || ['', c.key];
+        return `<div class="panel conn ${c.enabled ? '' : 'off'}">
+          <div class="row"><b>${esc(c.name)}</b>${c.managed ? ` <span class="pill common">${icon('git')}file</span>` : ''}<span class="spacer"></span>${c.enabled ? '' : '<span class="pill common">Off</span>'}</div>
+          <div class="small muted">${esc(PROVIDERS[c.provider] || c.provider)}${c.provider_detail ? ' · ' + esc(c.provider_detail) : ''}${c.model && c.model !== 'unset' ? ' · ' + esc(c.model) : ''}${c.embedding_model || ['env', 'fake', 'off'].includes(c.provider) ? '' : ' · keyword search only'}</div>
+          <div class="cleared"><span class="small faint">Reads</span> <span class="gchip common">Common cards</span>${c.cleared_for_all ? '<span class="gchip">All restricted cards</span>' : c.cleared_for.map(x => `<span class="gchip lockchip">${icon('lock')}${esc(x.name)}</span>`).join('')}</div>
+          ${c.notes ? `<p class="small" style="margin:8px 0 0">${esc(c.notes)}</p>` : ''}
+          <div class="row" style="margin-top:12px"><span class="kstat ${kcls}">${esc(ktxt)}</span><span class="spacer"></span>
+            <button class="btn ghost sm" data-test-conn="${esc(c.id)}">Test</button>${ro(c) ? '' : `<button class="btn ghost sm" data-edit-conn="${esc(c.id)}">Edit</button>`}</div>
+        </div>`;
+      }).join('')}</div>
+    </section>
+
+    <div class="grid-2" style="margin-top:8px">
+      <section class="panel"><h3>Who is an admin</h3>
+        <dl class="kv"><dt>AD groups</dt><dd>${groupChips(ov.admin_groups, 'none set')}</dd><dt>Named people</dt><dd>${groupChips(ov.admins, 'none')}</dd></dl>
+        <p class="small faint" style="margin:10px 0 0">Set by DevOps with <code>CONTRAIL_ADMIN_GROUPS</code> and <code>CONTRAIL_ADMINS</code>. Team admins (who can add members by hand) come from each team's “team admins from” groups.</p></section>
+      <section class="panel"><h3>Keep it as code</h3>
+        <p class="small muted" style="margin:0 0 10px">Download the current setup as <code>directory.yaml</code>, commit it, and point <code>CONTRAIL_DIRECTORY_FILE</code> at it. Changes then go through merge requests and anything in the file is read-only here.</p>
+        <div class="row"><a class="btn sm" href="${API}/admin/directory/export" download>Download directory.yaml</a></div></section>
+    </div>`;
+
+  $('#reloadDir')?.addEventListener('click', ev => busy(ev.currentTarget, async () => { const r = await post('/admin/directory/reload'); toast(`Applied: ${r.tenants.length} teams, ${r.ai_connections.length} AIs`); viewAdmin(); }));
+  $('#newTenant')?.addEventListener('click', () => tenantDialog(null, conns));
+  $$('[data-edit-tenant]').forEach(b => b.addEventListener('click', () => tenantDialog(tenants.find(t => t.id === b.dataset.editTenant), conns)));
+  $$('[data-members]').forEach(b => b.addEventListener('click', () => teamsDialog(b.dataset.members)));
+  $('#newConn')?.addEventListener('click', () => connDialog(null, tenants));
+  $$('[data-edit-conn]').forEach(b => b.addEventListener('click', () => connDialog(conns.find(c => c.id === b.dataset.editConn), tenants)));
+  $$('[data-test-conn]').forEach(b => b.addEventListener('click', () => busy(b, async () => {
+    const r = await post(`/admin/ai-connections/${encodeURIComponent(b.dataset.testConn)}/test`);
+    toast(r.ok ? `Works${r.embeddings ? ', including search embeddings' : ''}${r.detail ? '. ' + r.detail : ''}` : r.detail, !r.ok);
+  })));
+}
+
+function tenantDialog(t, conns) {
+  const d = $('#dlg');
+  const isNew = !t;
+  t = t || { kind: 'functional', sso_groups: [], admin_sso_groups: [], gitlab_groups: [], ai_connection: '' };
+  d.innerHTML = `<form method="dialog" class="body form wide" id="tf">
+    <h2>${isNew ? 'New team or program' : esc(t.name)}</h2>
+    <div class="two">
+      <div class="field"><label for="tName">Name</label><input class="input" id="tName" required value="${esc(t.name || '')}" placeholder="Program Heron"></div>
+      ${isNew ? '<div class="field"><label for="tId">Short id</label><input class="input" id="tId" required pattern="[a-z0-9][a-z0-9-]*" placeholder="program-heron"><div class="hint">Lowercase, used in links. Can\'t change later.</div></div>'
+        : `<div class="field"><label>Short id</label><input class="input" disabled value="${esc(t.id)}"></div>`}
+    </div>
+    <div class="field"><label>Kind</label><div class="seg-pick">${Object.entries(KIND).map(([k, v]) => `<label><input type="radio" name="tKind" value="${k}" ${t.kind === k ? 'checked' : ''}><span>${esc(v)}</span></label>`).join('')}</div></div>
+    <div class="field"><label for="tSso">Members come from these AD groups</label><input class="input" id="tSso" value="${esc((t.sso_groups || []).join(', '))}" placeholder="GRP-Heron, GRP-Heron-Contractors">
+      <div class="hint">Anyone in one of these groups joins when they next sign in, and leaves when they're taken out. Comma separated.</div></div>
+    <div class="field"><label for="tAdm">Team admins come from</label><input class="input" id="tAdm" value="${esc((t.admin_sso_groups || []).join(', '))}" placeholder="GRP-Heron-Leads">
+      <div class="hint">Team admins can add people by hand (e.g. someone not in AD yet).</div></div>
+    <div class="field"><label for="tGl">GitLab groups</label><input class="input" id="tGl" value="${esc((t.gitlab_groups || []).join(', '))}" placeholder="programs/heron">
+      <div class="hint">Repos under these are treated as this team's: new cards and release notes from them are kept to the team and use its AI.</div></div>
+    <div class="field"><label for="tAi">AI for restricted cards</label><select class="input" id="tAi">
+      <option value="">Automatic: any AI cleared for this team</option>
+      ${conns.map(c => `<option value="${esc(c.id)}" ${t.ai_connection === c.id ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select>
+      <div class="hint">The AI must also list this team under “cleared for”. Clearance is set on the AI, so it can't be granted by accident here.</div></div>
+    <label class="row small"><input type="checkbox" id="tPriv" ${t.private_members ? 'checked' : ''}> Hide the member list from people outside the team</label>
+    <div class="row" style="margin-top:18px"><span class="spacer"></span><button class="btn ghost" value="cancel" formnovalidate>Cancel</button><button class="btn primary" value="ok">${isNew ? 'Create' : 'Save'}</button></div></form>`;
+  d.showModal();
+  $('#tf').addEventListener('submit', ev => {
+    if (ev.submitter?.value !== 'ok') return;
+    ev.preventDefault();
+    const body = { name: $('#tName').value.trim(), kind: $('input[name="tKind"]:checked').value, private_members: $('#tPriv').checked,
+      sso_groups: csv($('#tSso').value), admin_sso_groups: csv($('#tAdm').value), gitlab_groups: csv($('#tGl').value), ai_connection: $('#tAi').value };
+    busy(ev.submitter, async () => {
+      if (isNew) await post('/tenants', { ...body, id: $('#tId').value.trim() });
+      else await api('PATCH', `/tenants/${encodeURIComponent(t.id)}`, body);
+      d.close(); toast(isNew ? 'Created' : 'Saved'); viewAdmin();
+    });
+  });
+}
+
+function connDialog(c, tenants) {
+  const d = $('#dlg');
+  const isNew = !c, isDefault = c?.is_default;
+  c = c || { provider: 'azure', cleared_for: [], enabled: true };
+  const cleared = new Set((c.cleared_for || []).map(x => x.id || x));
+  const field = (id, lab, val, ph, hint = '') => `<div class="field"><label for="${id}">${lab}</label><input class="input" id="${id}" value="${esc(val || '')}" placeholder="${esc(ph)}">${hint ? `<div class="hint">${hint}</div>` : ''}</div>`;
+  d.innerHTML = `<form method="dialog" class="body form wide" id="cf">
+    <h2>${isNew ? 'Add an AI' : esc(c.name)}</h2>
+    ${isDefault ? `<p class="small muted" style="margin:0">This is the AI from the server settings (${esc(PROVIDERS[c.provider_detail] || c.provider_detail || '')}). It always handles cards everyone can see. You can also clear it for some teams' restricted cards.</p>` : `
+    <div class="two">
+      ${field('cName', 'Name people will see', c.name, 'Heron enclave AI')}
+      ${isNew ? field('cId', 'Short id', '', 'heron-enclave', 'Lowercase, can\'t change later.') : `<div class="field"><label>Short id</label><input class="input" disabled value="${esc(c.id)}"></div>`}
+    </div>
+    <div class="field"><label>Kind</label><div class="seg-pick">${['azure', 'litellm', 'off'].map(k => `<label><input type="radio" name="cProv" value="${k}" ${c.provider === k ? 'checked' : ''}><span>${esc(PROVIDERS[k])}</span></label>`).join('')}</div></div>
+    ${field('cEnd', 'Endpoint', c.endpoint, 'https://heron-aoai.openai.azure.us')}
+    <div class="two">${field('cModel', 'Chat model or deployment', c.model, 'gpt-4o')}${field('cEmb', 'Embedding model (optional)', c.embedding_model, 'text-embedding-3-large', 'Leave empty for keyword search only.')}</div>
+    <div class="two">${field('cKey', 'Key environment variable', c.api_key_env, 'AI_KEY_HERON', 'Must start with AI_KEY_. Empty on Azure = managed identity.')}${field('cVer', 'Azure API version (optional)', c.api_version, '2024-10-21')}</div>`}
+    <div class="field"><label>Cleared to read restricted cards of</label>
+      <div class="tagpick">${tenants.map(t => `<button type="button" class="chip" data-clear="${esc(t.id)}" aria-pressed="${cleared.has(t.id)}">${esc(t.name)}</button>`).join('') || '<span class="faint small">No teams yet.</span>'}</div>
+      <div class="hint">Only tick teams whose data this AI is approved for (e.g. by the program's security plan). A card shared with several teams needs an AI cleared for all of them.</div></div>
+    ${field('cNotes', 'Notes', c.notes, 'Approved for Heron CUI, ATO 2026-201', 'Why it\'s allowed. Shown to admins.')}
+    <label class="row small"><input type="checkbox" id="cOn" ${c.enabled ? 'checked' : ''}> Switched on</label>
+    <div class="row" style="margin-top:18px">${isNew || isDefault ? '' : '<button type="button" class="btn danger" id="cDel">Remove</button>'}<span class="spacer"></span>
+      <button class="btn ghost" value="cancel" formnovalidate>Cancel</button><button class="btn primary" value="ok">${isNew ? 'Add' : 'Save'}</button></div></form>`;
+  d.showModal();
+  $$('[data-clear]', d).forEach(b => b.addEventListener('click', () => b.setAttribute('aria-pressed', b.getAttribute('aria-pressed') !== 'true')));
+  $('#cDel')?.addEventListener('click', ev => confirm(`Remove ${c.name}? Teams using it fall back to any other cleared AI, or none.`) && busy(ev.currentTarget, async () => {
+    await api('DELETE', `/admin/ai-connections/${encodeURIComponent(c.id)}`); d.close(); toast('Removed'); viewAdmin();
+  }));
+  $('#cf').addEventListener('submit', ev => {
+    if (ev.submitter?.value !== 'ok') return;
+    ev.preventDefault();
+    const v = id => $(id)?.value.trim() ?? '';
+    const body = { cleared_for: $$('[data-clear][aria-pressed="true"]', d).map(b => b.dataset.clear), notes: v('#cNotes'), enabled: $('#cOn').checked };
+    if (!isDefault) Object.assign(body, { name: v('#cName'), provider: $('input[name="cProv"]:checked').value, endpoint: v('#cEnd'), model: v('#cModel'),
+      embedding_model: v('#cEmb'), api_key_env: v('#cKey'), api_version: v('#cVer') });
+    busy(ev.submitter, async () => {
+      if (isNew) await post('/admin/ai-connections', { ...body, id: v('#cId') });
+      else await api('PATCH', `/admin/ai-connections/${encodeURIComponent(c.id)}`, body);
+      d.close(); toast('Saved. Search is re-indexing in the background.'); viewAdmin();
+    });
+  });
+}
+
 async function refreshInbox() {
   if (!S.me?.username) return;
   try {
@@ -753,7 +947,7 @@ function route() {
   const [a, b] = path.split('/');
   window.scrollTo(0, 0);
   const go = { '': () => viewDiscover(params), entry: () => viewEntry(decodeURIComponent(b)), releases: () => viewReleases(params),
-    release: () => viewRelease(b), add: () => viewAdd(params), me: () => viewMe() }[a] || (() => viewDiscover(params));
+    release: () => viewRelease(b), add: () => viewAdd(params), me: () => viewMe(), admin: () => viewAdmin() }[a] || (() => viewDiscover(params));
   Promise.resolve(go()).catch(e => { toast(e.message, true); });
 }
 
@@ -766,6 +960,7 @@ async function boot() {
   const who = S.local?.name || S.me.username;
   $('#profileBtn').innerHTML = `<span class="av">${esc(initials(who))}</span>`;
   $('#profileBtn').title = S.me.username ? `Signed in as ${S.me.username}` : 'Tell us who you are';
+  $('#adminTab').hidden = !S.me.is_admin;
   refreshInbox();
 }
 

@@ -97,12 +97,18 @@ def health(s: Session = Depends(get_session)):
 
 
 @router.get("/me", tags=["meta"])
-def me(p: Principal = Depends(current)):
+def me(s: Session = Depends(get_session), p: Principal = Depends(current)):
+    from .airouting import DEFAULT_ID, connections
     st = get_settings()
+    conns = [c for c in connections(s) if c.enabled and c.provider != "off"]
+    default = next((c for c in conns if c.id == DEFAULT_ID), None)
     return {"username": p.username, "source": p.source, "scopes": sorted(p.scopes), "is_admin": p.is_admin,
             "tenants": sorted(p.tenants), "tenant_admin": sorted(p.tenant_admin),
             "restricted_requires_sso": st.restricted_requires_sso,
-            "app_title": st.app_title, "org_name": st.org_name, "ai": st.ai_enabled,
+            "app_title": st.app_title, "org_name": st.org_name,
+            # "ai": some AI can help this person; "ai_common": the default AI handles common content
+            "ai": (st.ai_enabled and default is not None) or any(c.id != DEFAULT_ID for c in conns),
+            "ai_common": st.ai_enabled and default is not None,
             "release_notes_mode": st.release_notes_mode}
 
 

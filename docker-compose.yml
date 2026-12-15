@@ -30,6 +30,7 @@ x-contrail: &contrail
     FORWARDED_ALLOW_IPS: 172.28.0.0/24
     CONTRAIL_DATA_DIR: /app/data
     CONTRAIL_TAXONOMY: /app/config/taxonomy.yaml
+    # CONTRAIL_DIRECTORY_FILE: /app/config/directory.yaml   # or set it in .env
   volumes:
     - ./contrail/config:/app/config:ro
     - contrail-data:/app/data                    # notifications.log when no mailer is hooked up

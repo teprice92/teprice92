@@ -46,6 +46,12 @@ Then open http://localhost:8080. Optional extras:
 
 In `deploy/nginx.conf`, put your SSO in front (oauth2-proxy with `auth_request`, LDAP basic auth, or Kerberos) and set `X-Remote-User` to `$sso_user` and `X-Remote-Groups` to `$sso_groups` in the `/contrail/` block, and `X-Remote-User` in the `/ooo/api/` block. Then set `CONTRAIL_ALLOW_BROWSER_IDENTITY=false`, and map SSO groups onto Contrail's teams and programs (*My stuff → Manage teams & members*, or `POST /contrail/api/v1/tenants`).
 
+## Admins, teams and program AIs (for DevOps)
+
+- Put Contrail's admins in an AD group and set `CONTRAIL_ADMIN_GROUPS` (needs SSO). They get Contrail's **Admin** page.
+- Teams and programs, the AD groups behind them and which AI may read each one's restricted cards can be kept in git: copy `contrail/config/directory.example.yaml` to `contrail/config/directory.yaml`, set `CONTRAIL_DIRECTORY_FILE=/app/config/directory.yaml`, and run `docker compose exec contrail contrail directory check /app/config/directory.yaml` in CI. Elsewhere picks up the same teams and programs.
+- A program's own AI key goes in `.env` (or your secret store) as `AI_KEY_<NAME>`; the directory file names the variable, never the key.
+
 ## Adding another app
 
 1. Add a service to `docker-compose.yml` on the `toolset` network and a `location` in `deploy/nginx.conf` (pass `X-Remote-User`, and strip or set `X-Remote-Groups`).

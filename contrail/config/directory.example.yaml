@@ -1,0 +1,77 @@
+# Contrail directory: teams, programs, the AD groups behind them, and which AI may read what.
+#
+# DevOps keeps this in git and changes it by merge request. To use it:
+#   1. copy it to contrail/config/directory.yaml (mounted at /app/config in the container)
+#   2. set CONTRAIL_DIRECTORY_FILE=/app/config/directory.yaml in .env
+#   3. optional: CONTRAIL_DIRECTORY_LOCKED=true so nothing can be added outside this file
+# It is applied at startup, by "Reload file" on the Admin page, or by `contrail directory sync`.
+# Check a change before merging with `contrail directory check path/to/directory.yaml`.
+#
+# Everything here is read-only in the web UI. People are never listed: they join a team when
+# they sign in with one of its AD groups, and leave when they're taken out of the group.
+# Team admins (from admin_sso_groups) can still add the odd person by hand.
+
+# The AI from the server settings (LLM_PROVIDER, ...) always handles cards everyone can see.
+# List teams here only if it is also approved for their restricted cards.
+default_ai:
+  cleared_for: [loads, cfd]
+
+# Extra AIs, e.g. a model inside a program's enclave. Keys never go in this file: put the key in
+# an environment variable whose name starts with AI_KEY_ (in .env or your secret store) and name
+# it here. Azure with no key = Entra ID (managed identity).
+ai_connections:
+  - id: falcon-enclave
+    name: Falcon enclave AI
+    provider: azure                        # azure | litellm | off
+    endpoint: https://falcon-aoai.openai.azure.us
+    model: gpt-4o                          # Azure deployment name, or the LiteLLM model
+    embedding_model: text-embedding-3-large  # optional; empty = keyword search only for this AI's cards
+    api_version: "2024-10-21"
+    api_key_env: AI_KEY_FALCON
+    cleared_for: [program-falcon, thermal] # restricted cards it may read (a card needs ALL its teams cleared)
+    notes: Approved for Falcon program data (ATO 2026-114)
+
+  - id: osprey-gateway
+    name: Osprey LiteLLM
+    provider: litellm
+    endpoint: http://osprey-litellm.internal:4000
+    model: osprey-chat
+    api_key_env: AI_KEY_OSPREY
+    cleared_for: [program-osprey]
+
+tenants:
+  # Functional teams: people's org-chart home.
+  - id: loads
+    name: Loads
+    kind: functional
+    sso_groups: [GRP-Eng-Loads]
+    admin_sso_groups: [GRP-Eng-Loads-Leads]
+
+  - id: cfd
+    name: CFD
+    kind: functional
+    sso_groups: [GRP-Eng-CFD]
+
+  - id: thermal
+    name: Thermal
+    kind: functional
+    sso_groups: [GRP-Eng-Thermal]
+
+  # Programs: people are on one or more as well as their functional team.
+  - id: program-falcon
+    name: Program Falcon
+    kind: program
+    description: Falcon program team
+    sso_groups: [GRP-Falcon, GRP-Falcon-Contractors]
+    admin_sso_groups: [GRP-Falcon-Leads]
+    gitlab_groups: [programs/falcon]       # repos here start as Falcon-only cards and use Falcon's AI
+    ai: falcon-enclave                     # preferred AI (it must also be cleared for this team)
+    private_members: true                  # hide who is on it from non-members
+    teams_webhook_url: ""                  # Falcon's own Teams channel for release posts
+
+  - id: program-osprey
+    name: Program Osprey
+    kind: program
+    sso_groups: [GRP-Osprey]
+    gitlab_groups: [programs/osprey]
+    ai: osprey-gateway
