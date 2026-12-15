@@ -2,7 +2,7 @@
 
 **See who's already flown it.** Contrail is a catalog of the tools, libraries, methods and datasets your engineers have built, so people find and reuse work instead of rebuilding it. AI fills in the cards and writes release notes from GitLab tags, and a person approves both. Everything is available through a REST API.
 
-It is part of the team toolset alongside **Elsewhere** (the OOO calendar). Both are served from one address, share sign-in, theme and the team/program directory. See [`../TOOLSET.md`](../TOOLSET.md).
+It is part of **Hangar**, the team's toolset, alongside **Elsewhere** (the OOO calendar). Both are served from one address, share sign-in, theme and the team/program directory. See [`../TOOLSET.md`](../TOOLSET.md).
 
 ![Discover](docs/discover.jpg)
 

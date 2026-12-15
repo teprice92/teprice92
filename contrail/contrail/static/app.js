@@ -929,12 +929,12 @@ async function loadSwitcher() {
   try {
     const res = await fetch('/toolset/apps.json', { cache: 'no-cache' });
     if (!res.ok) return;
-    const apps = (await res.json()).apps || [];
-    S.apps = apps;
-    const others = apps.filter(a => a.id !== 'contrail');
-    others.push({ name: 'All tools', url: '/', description: 'Toolset home' });
-    if (!others.length) return;
-    $('#switcher').innerHTML = others.map(a => `<a href="${esc(a.url)}" title="${esc(a.description || '')}">${esc(a.name)}</a>`).join('');
+    const cfg = await res.json();
+    S.apps = cfg.apps || [];
+    const others = (cfg.apps || []).filter(a => a.id !== 'contrail');
+    const title = cfg.title || 'Hangar';
+    $('#switcher').innerHTML = `<a href="/" class="home" title="${esc(title)}: all tools"><img src="/toolset/hangar.svg" alt="">${esc(title)}</a>` +
+      others.map(a => `<a href="${esc(a.url)}" title="${esc(a.description || '')}">${esc(a.name)}</a>`).join('');
     $('#switcher').hidden = false;
   } catch { /* standalone install: no switcher */ }
 }

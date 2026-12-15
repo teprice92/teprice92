@@ -325,3 +325,5 @@ details.more summary small { padding-left: 18px; color: var(--text-muted); font-
 #audHint .ic, #visAi .ic { width: 13px; height: 13px; vertical-align: -2px; }
 .dlg:has(form.wide) { width: min(660px, calc(100vw - 32px)); }
 .dlg { max-height: calc(100vh - 32px); overflow: auto; }
+.switcher a.home { display: inline-flex; align-items: center; gap: 6px; }
+.switcher a.home img { width: 16px; height: 16px; border-radius: 4px; }

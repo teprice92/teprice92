@@ -3,42 +3,53 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Team tools</title>
+  <title>Hangar</title>
+  <link rel="icon" href="/toolset/hangar.svg" type="image/svg+xml">
   <link rel="stylesheet" href="/ooo/assets/themes.css">
+  <link rel="stylesheet" href="/toolset/hangar.css">
   <script>try { var t = JSON.parse(localStorage.getItem('ooo.theme')); if (t) document.documentElement.dataset.theme = t; } catch (e) {}</script>
-  <style>
-    body { margin: 0; min-height: 100vh; font: 15px/1.5 var(--font-ui); background: var(--bg); color: var(--text); display: grid; place-items: center; }
-    main { width: min(880px, calc(100vw - 40px)); padding: 48px 0; }
-    .kicker { font: 700 11px/1 var(--font-ui); letter-spacing: .09em; text-transform: uppercase; color: var(--accent); }
-    h1 { margin: 8px 0 6px; font: var(--display-weight) 40px/1.1 var(--font-display); letter-spacing: var(--display-track); }
-    p.lead { margin: 0 0 28px; color: var(--text-muted); }
-    .apps { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 14px; }
-    a.app { display: flex; gap: 14px; align-items: flex-start; padding: 20px; border-radius: var(--radius); background: var(--surface);
-            box-shadow: inset 0 0 0 1px var(--line); text-decoration: none; color: inherit; transition: box-shadow .15s, transform .15s; }
-    a.app:hover { box-shadow: inset 0 0 0 1px var(--border), 0 12px 30px -16px rgb(0 0 0 / .35); transform: translateY(-1px); }
-    a.app img { width: 44px; height: 44px; border-radius: 12px; flex: none; }
-    a.app b { display: block; font-size: 17px; letter-spacing: -.01em; }
-    a.app span { color: var(--text-muted); font-size: 13.5px; }
-    .hi { color: var(--text-muted); font-size: 13px; margin-top: 28px; }
-  </style>
 </head>
 <body>
+  <header class="top">
+    <a class="brand" href="/" aria-label="Hangar home"><img src="/toolset/hangar.svg" alt=""><span>Hangar</span></a>
+    <span class="spacer"></span>
+    <label class="theme"><span class="sr">Theme</span><select id="theme" aria-label="Theme"></select></label>
+    <button class="me" id="meBtn" type="button"></button>
+  </header>
+
   <main>
-    <span class="kicker" id="org">Toolset</span>
-    <h1 id="title">Team tools</h1>
-    <p class="lead">Everything in one place, with one sign-in and one theme.</p>
-    <div class="apps" id="apps"></div>
-    <p class="hi" id="hi"></p>
+    <section class="hello">
+      <span class="kicker" id="today"></span>
+      <h1 id="greet">Welcome to Hangar</h1>
+      <p class="lead" id="summary">The team's tools, all in one place.</p>
+      <form class="search" id="search" role="search" hidden>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+        <input id="q" type="search" placeholder="Search what the team has already built…" aria-label="Search Contrail" autocomplete="off">
+        <button type="submit">Search</button>
+      </form>
+      <div class="teams" id="teams" hidden></div>
+    </section>
+
+    <section class="apps" id="apps" aria-label="Apps"></section>
+
+    <div class="panels">
+      <section class="panel" id="outPanel" hidden><h2>Out today</h2><div id="out"></div></section>
+      <section class="panel" id="needsPanel" hidden><h2>Waiting on you</h2><div id="needs"></div></section>
+      <section class="panel" id="relPanel" hidden><h2>New releases this week</h2><div id="rels"></div></section>
+    </div>
   </main>
-  <script>
-    fetch('/toolset/apps.json', { cache: 'no-cache' }).then(r => r.json()).then(cfg => {
-      document.getElementById('title').textContent = cfg.title || 'Team tools';
-      document.title = cfg.title || 'Team tools';
-      const esc = s => String(s || '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
-      document.getElementById('apps').innerHTML = (cfg.apps || []).map(a =>
-        `<a class="app" href="${esc(a.url)}"><img src="${esc(a.icon)}" alt=""><div><b>${esc(a.name)}</b><span>${esc(a.description)}</span></div></a>`).join('');
-    });
-    try { const me = JSON.parse(localStorage.getItem('ooo.me')); if (me && me.name) document.getElementById('hi').textContent = `Signed in as ${me.name}.`; } catch (e) {}
-  </script>
+
+  <footer class="foot"><span id="footNote">Hangar</span><span class="spacer"></span><span>One sign-in and one theme across every tool.</span></footer>
+
+  <dialog id="who" class="who-dlg"><form method="dialog">
+    <h2>Who are you?</h2>
+    <p>Shared with every tool in Hangar, so you only type it once.</p>
+    <label>Name<input id="wName" required></label>
+    <label>Work email<input id="wEmail" type="email" required></label>
+    <label>Team<input id="wTeam" placeholder="e.g. Loads"></label>
+    <div class="row"><button value="cancel" formnovalidate class="ghost">Not now</button><button value="ok" class="primary">Save</button></div>
+  </form></dialog>
+
+  <script src="/toolset/hangar.js" defer></script>
 </body>
 </html>

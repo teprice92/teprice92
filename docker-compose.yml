@@ -1,10 +1,10 @@
-# Employee toolset: Contrail (team catalog) + Elsewhere (OOO calendar) behind one nginx.
+# Hangar: Contrail (team catalog) + Elsewhere (OOO calendar) + the Hangar launcher behind one nginx.
 #
 # One origin for every app means shared sign-in and shared theme, with no extra code.
 #
 #   cp .env.example .env        # fill in LLM + GitLab settings
 #   docker compose up -d --build
-#   open http://localhost:8080  # portal, /contrail/ and /ooo/
+#   open http://localhost:8080  # Hangar, /contrail/ and /ooo/
 #
 # Optional: run a LiteLLM gateway in front of Azure OpenAI too:
 #   docker compose --profile litellm up -d

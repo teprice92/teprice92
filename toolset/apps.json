@@ -1,19 +1,24 @@
 {
-  "title": "Team tools",
+  "title": "Hangar",
+  "tagline": "The team's tools, all in one place.",
   "apps": [
     {
       "id": "contrail",
       "name": "Contrail",
       "url": "/contrail/",
       "description": "See what the team has already built, share your work, and track releases.",
-      "icon": "/contrail/assets/favicon.svg"
+      "icon": "/contrail/assets/favicon.svg",
+      "color": "#0a84ff",
+      "status": "contrail"
     },
     {
       "id": "elsewhere",
       "name": "Elsewhere",
       "url": "/ooo/",
       "description": "Who's out, when: the team vacation and OOO calendar.",
-      "icon": "/ooo/assets/favicon.svg"
+      "icon": "/ooo/assets/favicon.svg",
+      "color": "#ff9f0a",
+      "status": "elsewhere"
     }
   ]
 }
