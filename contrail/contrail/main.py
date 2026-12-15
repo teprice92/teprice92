@@ -36,6 +36,10 @@ by the proxy header automatically.
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     init_engine()
+    from .db import session_scope
+    from .directory import release_managed, sync_from_file
+    with session_scope() as s:  # config-as-code: teams, AD groups and AI connections
+        sync_from_file(s) if get_settings().directory_file else release_managed(s)
     worker = None
     if get_settings().run_worker and os.environ.get("CONTRAIL_DISABLE_WORKER") != "1":
         from .jobs import Worker

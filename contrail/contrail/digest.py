@@ -42,13 +42,13 @@ def build_for(s: Session, follow: Follow, activity: dict[str, list], principal=N
         if not can_view_entry(p, e):
             continue
         if _matches(follow, e.tags or {}, e.id):
-            items.append({"kind": "new", "title": e.name, "text": e.summary, "who": e.owner_name or e.owner_username,
+            items.append({"kind": "new", "restricted": e.visibility == "restricted", "title": e.name, "text": e.summary, "who": e.owner_name or e.owner_username,
                           "url": f"{url}/#/entry/{e.id}", "sort": 1})
     for r in activity["releases"]:
         e = r.entry
         if e is None or not can_view_entry(p, e) or not _matches(follow, e.tags or {}, e.id):
             continue
-        items.append({"kind": "release", "title": f"{e.name} {r.tag}", "text": (r.summary or {}).get("headline", ""),
+        items.append({"kind": "release", "restricted": e.visibility == "restricted", "title": f"{e.name} {r.tag}", "text": (r.summary or {}).get("headline", ""),
                       "who": e.owner_name or e.owner_username, "url": f"{url}/#/release/{r.id}",
                       "breaking": r.breaking, "sort": 0 if r.breaking else 2})
     if not items:
@@ -91,7 +91,8 @@ def send_digests(s: Session, *, days: int = 7, only: str | None = None, dry_run:
         if not d:
             continue
         intro = f"{len(d['items'])} new things in the areas you follow this week."
-        if llm and not dry_run:
+        # The friendly intro is written by the default AI, so only when every item is common content.
+        if llm and not dry_run and not any(i.get("restricted") for i in d["items"]):
             try:
                 intro = llm.complete_json(prompts.DIGEST_INTRO_SYSTEM,
                                           "\n".join(f"- {i['title']}: {i['text']}" for i in d["items"]),

@@ -88,14 +88,16 @@ class SearchIndex:
         self,
         query: str = "",
         *,
-        query_embedding: list[float] | None = None,
+        query_embedding: list[float] | dict[str, list[float]] | None = None,
         filters: dict[str, str | None] | None = None,
         limit: int = 20,
         offset: int = 0,
         min_score: float = 0.0,
         exclude_ids: set[str] | None = None,
     ) -> tuple[int, list[tuple[float, dict[str, Any]]]]:
-        """Return (total_matches, [(score, entry), ...]) for the requested page."""
+        """Return (total_matches, [(score, entry), ...]) for the requested page.
+        `query_embedding` may be a dict of embedding_key -> vector: each entry is then compared only with the
+        query vector from the same AI and model (vectors from different models aren't comparable)."""
         filters = {k: v for k, v in (filters or {}).items() if v}
         qv = self._vec(Counter(tokenize(query))) if query.strip() else None
         hits = []
@@ -104,16 +106,17 @@ class SearchIndex:
                 continue
             if not _passes(e, filters):
                 continue
-            if qv is None and query_embedding is None:
+            if qv is None and not query_embedding:
                 score = 1.0
             else:
                 kw = self._dot(qv, vec) if qv else 0.0
-                sem = cosine(query_embedding, e.get("embedding")) if query_embedding and e.get("embedding") else None
+                qe = query_embedding.get(e.get("embedding_key") or "") if isinstance(query_embedding, dict) else query_embedding
+                sem = cosine(qe, e.get("embedding")) if qe and e.get("embedding") else None
                 score = kw if sem is None else (SEMANTIC_WEIGHT * sem + (1 - SEMANTIC_WEIGHT) * kw)
                 if score <= min_score:
                     continue
             hits.append((round(score, 4), e))
-        if qv is None and query_embedding is None:
+        if qv is None and not query_embedding:
             hits.sort(key=lambda h: (str(h[1].get("updated_at") or "")), reverse=True)
         else:
             hits.sort(key=lambda h: (-h[0], h[1].get("name") or ""))

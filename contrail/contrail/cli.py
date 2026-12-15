@@ -70,7 +70,7 @@ def cmd_release(a):
     from .llm import get_llm
     from .releases import handle_new_tag
     with _session() as s:
-        rel = handle_new_tag(s, GitLab.from_settings(), get_llm(), a.project, a.tag, actor="cli")
+        rel = handle_new_tag(s, GitLab.from_settings(), get_llm(), a.project, a.tag, actor="cli")  # routed per project
         print(rel.notes_md)
         print(f"\nstatus={rel.status} risk={rel.risk} breaking={rel.breaking}")
 
@@ -135,6 +135,34 @@ def cmd_seed(a):
         print(seed(s))
 
 
+def cmd_directory(a):
+    """DevOps: check, apply or export the directory file (teams, AD groups, AI connections)."""
+    from .directory import DirectoryError, export, parse, sync_from_file
+    if a.action == "check":
+        try:
+            from .settings import get_settings
+            data = parse(Path(a.file or get_settings().directory_file).read_text(encoding="utf-8"))
+        except (OSError, DirectoryError) as exc:
+            print(f"NOT OK: {exc}", file=sys.stderr)
+            sys.exit(1)
+        if data["problems"]:
+            print("NOT OK:\n  " + "\n  ".join(data["problems"]), file=sys.stderr)
+            sys.exit(1)
+        print(f"OK: {len(data['tenants'])} teams/programs, {len(data['ai_connections'])} AI connections")
+        return
+    with _session() as s:
+        if a.action == "export":
+            text = export(s)
+            Path(a.file).write_text(text, encoding="utf-8") if a.file else print(text)
+            return
+        report = sync_from_file(s, a.file or None, actor="cli")
+        print(json.dumps(report, indent=2))
+        if report.get("error"):
+            sys.exit(1)
+        from .jobs import enqueue
+        enqueue(s, "reembed", {}, dedupe_key="reembed")
+
+
 def main(argv=None):
     p = argparse.ArgumentParser(prog="contrail", description="Contrail: AI-assisted team catalog")
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -182,6 +210,11 @@ def main(argv=None):
     sp = sub.add_parser("import", help="load entries from a JSON export")
     sp.add_argument("file")
     sp.set_defaults(fn=cmd_import)
+
+    sp = sub.add_parser("directory", help="DevOps: check / sync / export the directory file (teams, AD groups, AIs)")
+    sp.add_argument("action", choices=["check", "sync", "export"])
+    sp.add_argument("file", nargs="?", help="defaults to CONTRAIL_DIRECTORY_FILE (required for check)")
+    sp.set_defaults(fn=cmd_directory)
 
     sub.add_parser("seed-demo", help="load demo entries and releases").set_defaults(fn=cmd_seed)
 

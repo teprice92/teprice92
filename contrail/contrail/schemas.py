@@ -76,6 +76,7 @@ class Entry(BaseModel):
     owner_name: str = ""
     owner_team: str = ""
     links: dict[str, Any] = {}
+    ai_route: Optional[dict[str, Any]] = Field(None, description="Which AI may read this entry (detail view only)")
     visibility: str = "common"
     tenants: list[str] = []
     tags: dict[str, Any] = {}
@@ -114,6 +115,8 @@ class DraftRequest(BaseModel):
     gitlab_project: Optional[str] = Field(None, description="'group/project' path or numeric id")
     context: Optional[str] = None
     save: bool = Field(False, description="Save the result as a draft entry owned by the caller")
+    tenants: list[str] = Field([], description="Who this is for: restricted to these teams/programs, drafted by an AI "
+                                               "cleared for them. Empty = everyone (or the project's GitLab group mapping).")
 
 
 class DraftResponse(BaseModel):
@@ -121,10 +124,12 @@ class DraftResponse(BaseModel):
     similar: list[SearchHit]
     entry_id: Optional[str] = None
     source: dict[str, Any] = {}
+    ai: dict[str, Any] = Field({}, description="Which AI connection drafted it")
 
 
 class TextRequest(BaseModel):
     text: str = Field(..., min_length=3)
+    tenants: list[str] = Field([], description="If the text belongs to these teams/programs, only an AI cleared for them reads it")
 
 
 class SimilarRequest(BaseModel):
@@ -136,12 +141,15 @@ class SimilarRequest(BaseModel):
 class AskRequest(BaseModel):
     question: str = Field(..., min_length=3, examples=["Does anyone have a script to convert wind tunnel data to our standard format?"])
     limit: int = Field(8, ge=1, le=20)
+    tenant: Optional[str] = Field(None, description="Ask within one team/program: its AI reads its restricted cards too")
 
 
 class AskResponse(BaseModel):
     answer: str
     entries: list[Entry]
     ai: bool
+    ai_connection: Optional[str] = Field(None, description="Name of the AI that read the matches")
+    not_read: int = Field(0, description="Matches shown but not given to the AI (not cleared for them)")
 
 
 class Release(BaseModel):
@@ -222,6 +230,9 @@ class TenantIn(BaseModel):
     private_members: bool = Field(False, description="Hide the member list from non-members")
     sso_groups: list[str] = Field([], description="SSO/AD groups whose members are synced in on sign-in")
     teams_webhook_url: Optional[str] = Field("", description="Teams channel for this tenant's restricted announcements")
+    admin_sso_groups: list[str] = Field([], description="SSO/AD groups whose members become this tenant's admins")
+    gitlab_groups: list[str] = Field([], description="GitLab namespaces holding this tenant's work, e.g. programs/falcon")
+    ai_connection: Optional[str] = Field("", description="Preferred AI connection for this tenant's restricted content")
 
 
 class TenantPatch(BaseModel):
@@ -231,6 +242,38 @@ class TenantPatch(BaseModel):
     private_members: Optional[bool] = None
     sso_groups: Optional[list[str]] = None
     teams_webhook_url: Optional[str] = None
+    admin_sso_groups: Optional[list[str]] = None
+    gitlab_groups: Optional[list[str]] = None
+    ai_connection: Optional[str] = None
+
+
+class AIConnectionIn(BaseModel):
+    id: str = Field(..., examples=["falcon-enclave"])
+    name: str = Field(..., examples=["Falcon enclave (Azure OpenAI)"])
+    provider: Literal["litellm", "azure", "fake", "off"] = "litellm"
+    endpoint: str = Field("", examples=["https://falcon-aoai.openai.azure.us"])
+    model: str = Field("", description="Model name, or the Azure deployment")
+    embedding_model: str = Field("", description="Empty = keyword search only for this AI's content")
+    api_version: str = ""
+    api_key_env: str = Field("", description="Name of an environment variable starting AI_KEY_. Keys are never stored.")
+    cleared_for: list[str] = Field([], description="Teams/programs whose restricted content this AI may read")
+    cleared_for_all: bool = Field(False, description="May read any restricted content")
+    enabled: bool = True
+    notes: str = Field("", examples=["Approved for Falcon CUI, ATO 2026-114"])
+
+
+class AIConnectionPatch(BaseModel):
+    name: Optional[str] = None
+    provider: Optional[Literal["litellm", "azure", "fake", "off"]] = None
+    endpoint: Optional[str] = None
+    model: Optional[str] = None
+    embedding_model: Optional[str] = None
+    api_version: Optional[str] = None
+    api_key_env: Optional[str] = None
+    cleared_for: Optional[list[str]] = None
+    cleared_for_all: Optional[bool] = None
+    enabled: Optional[bool] = None
+    notes: Optional[str] = None
 
 
 class MemberIn(BaseModel):

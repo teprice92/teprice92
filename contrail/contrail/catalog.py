@@ -60,6 +60,7 @@ def entry_dict(e: Entry, usage: dict[str, int] | None = None, *, include_embeddi
     }
     if include_embedding:
         d["embedding"] = e.embedding
+        d["embedding_key"] = e.embedding_key or ""
     return d
 
 
@@ -91,14 +92,46 @@ def query_embedding(text: str) -> list[float] | None:
         return None
 
 
-def refresh_embedding(e: Entry) -> None:
-    llm = get_llm()
-    if not llm:
+def query_embeddings(s: Session, text: str, index: SearchIndex) -> dict[str, list[float]]:
+    """Embed the query once per AI/model that embedded the entries in `index` (only AIs already cleared
+    for content this person can see). Keyed like Entry.embedding_key; "" = legacy vectors from the default AI."""
+    from .airouting import DEFAULT_ID, Route, client_for, embedding_key, ensure_default
+    from .db import AIConnection
+    if not text.strip():
+        return {}
+    keys = {e.get("embedding_key") or "" for e in index.entries if e.get("embedding")}
+    out: dict[str, list[float]] = {}
+    for key in sorted(keys):
+        conn_id = key.split("/", 1)[0] if key else DEFAULT_ID
+        c = s.get(AIConnection, conn_id) or (ensure_default(s) if conn_id == DEFAULT_ID else None)
+        client = client_for(c) if c else None
+        if client is None or (key and embedding_key(Route(conn_id, client)) != key):
+            continue  # AI gone or model changed: those entries fall back to keyword matching until re-embedded
+        try:
+            vecs = client.embed([text])
+            if vecs:
+                out[key] = vecs[0]
+        except Exception as exc:  # embeddings are a bonus; never fail a search over them
+            log.warning("query embedding via %s failed: %s", conn_id, exc)
+    return out
+
+
+def refresh_embedding(e: Entry, s: Session | None = None) -> None:
+    """Embed with an AI cleared for this entry; no cleared AI means no embedding (keyword search only)."""
+    from sqlalchemy.orm import object_session
+
+    from .airouting import embedding_key, route_entry
+    s = s or object_session(e)
+    r = route_entry(s, e) if s is not None else None
+    if r is None or not r.ok:
+        e.embedding, e.embedding_key = None, ""
         return
     try:
-        vecs = llm.embed([embedding_text(entry_dict(e))])
+        vecs = r.client.embed([embedding_text(entry_dict(e))])
         if vecs:
-            e.embedding = vecs[0]
+            e.embedding, e.embedding_key = vecs[0], embedding_key(r)
+        else:
+            e.embedding, e.embedding_key = None, ""
     except Exception as exc:
         log.warning("embedding for %s failed: %s", e.id, exc)
 

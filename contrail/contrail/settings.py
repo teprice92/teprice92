@@ -57,6 +57,12 @@ class Settings:
     # Restricted (tenant-only) entries need a verified identity (SSO proxy or API key), never the
     # honour-system browser header. Only set false on a dev box.
     restricted_requires_sso: bool = field(default_factory=lambda: _bool("CONTRAIL_RESTRICTED_REQUIRES_SSO", True))
+    # SSO/AD groups whose members are Contrail admins (e.g. your DevOps group). Only via the trusted proxy.
+    admin_groups: list = field(default_factory=lambda: [g.strip().lower() for g in _env("CONTRAIL_ADMIN_GROUPS", "").replace(";", ",").split(",") if g.strip()])
+    # Config-as-code: teams, programs, AD groups and AI connections in a YAML file, applied at startup.
+    directory_file: str = field(default_factory=lambda: _env("CONTRAIL_DIRECTORY_FILE", ""))
+    # true = teams/programs and AI connections can only change through the directory file.
+    directory_locked: bool = field(default_factory=lambda: _bool("CONTRAIL_DIRECTORY_LOCKED", False))
     trusted_proxies: list[str] = field(default_factory=lambda: _list("CONTRAIL_TRUSTED_PROXIES") or ["127.0.0.1", "::1"])
     email_domain: str = field(default_factory=lambda: _env("CONTRAIL_EMAIL_DOMAIN", "") or "")
     # Same honour-system header Elsewhere uses (X-OOO-User) for closed networks without SSO.

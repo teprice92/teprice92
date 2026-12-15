@@ -116,11 +116,21 @@ def _job_release(s: Session, p: dict[str, Any]) -> dict[str, Any]:
     from .llm import get_llm
     from .releases import handle_new_tag
 
-    llm = get_llm()
-    if llm is None:
-        raise RuntimeError("AI is switched off (LLM_PROVIDER=off); cannot summarise releases")
-    rel = handle_new_tag(s, GitLab.from_settings(), llm, p.get("project_id") or p["project"], p["tag"])
+    # The AI is chosen per project (see airouting); with none cleared, notes are written without AI.
+    rel = handle_new_tag(s, GitLab.from_settings(), get_llm(), p.get("project_id") or p["project"], p["tag"])
     return {"release_id": rel.id, "status": rel.status, "risk": rel.risk}
+
+
+@handler("reembed")
+def _job_reembed(s: Session, p: dict[str, Any]) -> dict[str, Any]:
+    """After AI clearances change: re-embed every entry with an AI now cleared for it (or drop its vector)."""
+    from .catalog import refresh_embedding
+    from .db import Entry
+    n = 0
+    for e in s.scalars(select(Entry).where(Entry.status != "archived")).all():
+        refresh_embedding(e, s)
+        n += 1
+    return {"entries": n}
 
 
 @handler("draft_from_project")

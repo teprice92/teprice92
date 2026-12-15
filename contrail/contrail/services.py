@@ -154,23 +154,31 @@ def update_entry(s: Session, e: Entry, data: dict[str, Any], actor: str) -> list
         audit(s, actor, "entry.updated", e.id, fields=changed)
         if e.status == "published":
             emit_event(s, "entry.updated", {"entry_id": e.id, "fields": changed})
-        if set(changed) & {"name", "summary", "description", "problem_solved", "tags"}:
+        if set(changed) & {"name", "summary", "description", "problem_solved", "tags", "visibility", "tenants"}:
             enqueue(s, "embed_entry", {"entry_id": e.id}, dedupe_key=f"embed:{e.id}")
     return changed
 
 
 def create_draft_from_project(s: Session, project: str, *, actor: str, owner: str | None = None) -> Entry:
     """Read a GitLab repo, let the model draft the card, save as a draft, ask the owner to confirm."""
-    llm = get_llm()
-    if llm is None:
+    from .airouting import route, tenants_for_project
+    if get_llm() is None:
         raise ServiceError(503, "AI is switched off")
     gl = GitLab.from_settings()
     material, meta = ai.gather_project_material(gl, project)
     existing = s.scalars(select(Entry).where(Entry.gitlab_project == meta["gitlab_project"])).first()
     if existing:
         return existing
-    draft = ai.draft_card(llm, get_taxonomy(), material, context=f"GitLab project {meta['gitlab_project']}")
-    data = {**draft, "gitlab_project": meta["gitlab_project"], "gitlab_project_id": meta["gitlab_project_id"],
+    tenants = tenants_for_project(s, meta["gitlab_project"])
+    visibility = "restricted" if tenants else "common"
+    r = route(s, visibility, tenants)
+    if r.ok:
+        draft = ai.draft_card(r.client, get_taxonomy(), material, context=f"GitLab project {meta['gitlab_project']}")
+    else:  # no AI cleared for this program's code: an empty draft for the owner to fill in
+        name = meta["gitlab_project"].rsplit("/", 1)[-1].replace("-", " ").replace("_", " ").title()
+        draft = {"name": name, "summary": "", "ai": {"drafted": False, "note": r.reason}}
+    data = {**draft, "visibility": visibility, "tenants": tenants,
+            "gitlab_project": meta["gitlab_project"], "gitlab_project_id": meta["gitlab_project_id"],
             "links": {"repo": meta.get("web_url"), **meta.get("card_links", {})}, "owner_username": owner or (actor if not actor.startswith("api:") else "")}
     e = create_entry(s, data, actor)
     if meta.get("last_activity_at"):

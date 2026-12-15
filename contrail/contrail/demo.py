@@ -79,10 +79,18 @@ def seed(s: Session) -> str:
         return "demo data already present"
     from .security import normalise_user
     now = utcnow()
+    from .db import AIConnection
+    if s.get(AIConnection, "falcon-enclave") is None:
+        # A program AI: in real life an Azure OpenAI in the program's enclave. Offline here.
+        s.add(AIConnection(id="falcon-enclave", name="Falcon enclave AI", provider="fake",
+                           cleared_for=["program-falcon", "thermal"],
+                           notes="Demo stand-in for an enclave model approved for Falcon program data"))
     for tid, name, kind, members in DEMO_TENANTS:
         if s.get(Tenant, tid) is None:
             s.add(Tenant(id=tid, name=name, kind=kind, sso_groups=[f"grp-{tid}"],
-                         description=f"{name} {'program team' if kind == 'program' else 'functional team'}"))
+                         description=f"{name} {'program team' if kind == 'program' else 'functional team'}",
+                         **({"ai_connection": "falcon-enclave", "gitlab_groups": ["programs/falcon"],
+                             "admin_sso_groups": ["grp-program-falcon-leads"]} if tid == "program-falcon" else {})))
             s.flush()
             for m in members:
                 s.merge(TenantMember(tenant_id=tid, username=normalise_user(m), role="member", source="manual"))

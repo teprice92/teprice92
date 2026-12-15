@@ -241,8 +241,28 @@ def find_entry_for_project(s: Session, project_path: str, project_id: int | None
     return s.scalars(q.where(Entry.gitlab_project == project_path)).first()
 
 
-def summarise_release(s: Session, gl: GitLab, llm: LLMClient, project: str | int, tag: str) -> Release:
-    """Create (or refresh) the Release row with an AI summary. Doesn't publish anything."""
+def summary_without_ai(mrs: list[dict], compare: dict, extra: dict, reason: str) -> dict[str, Any]:
+    """Notes from merge request titles when no AI may read this project. The owner reviews them as usual."""
+    titles = [m.get("title", "").strip() for m in mrs if m.get("title")]
+    if not titles:
+        titles = [(c.get("title") or "").strip() for c in compare.get("commits") or [] if c.get("title")][:20]
+    units = bool(extra["analysis"].get("unit_lines"))
+    major = extra["stats"].get("bump") == "major"
+    return {
+        "headline": f"{len(mrs)} merge request{'s' if len(mrs) != 1 else ''}, {len(compare.get('commits') or [])} commits",
+        "whats_new": titles[:25], "breaking_changes": [], "fixes": [],
+        "upgrade_notes": ["Major version: check for breaking changes before upgrading."] if major else [],
+        "units_or_frames_changed": units, "risk": "medium" if (major or units) else "low",
+        "risk_reason": f"Written without AI. {reason}",
+        "written_by": "no-ai",
+    }
+
+
+def summarise_release(s: Session, gl: GitLab, llm: LLMClient | None, project: str | int, tag: str) -> Release:
+    """Create (or refresh) the Release row with an AI summary. Doesn't publish anything.
+    The AI used is one cleared for the project's content (its card's teams, or its GitLab group's).
+    `llm` is only used when that is the default AI (tests, CLI)."""
+    from .airouting import DEFAULT_ID, audience_for_project, route
     settings = get_settings()
     p = gl.project(project)
     path, pid_ = p["path_with_namespace"], p["id"]
@@ -254,6 +274,9 @@ def summarise_release(s: Session, gl: GitLab, llm: LLMClient, project: str | int
         s.add(rel)
     entry = find_entry_for_project(s, path, pid_)
     rel.entry_id = entry.id if entry else None
+    visibility, tenants = audience_for_project(s, path, entry)
+    r = route(s, visibility, tenants)
+    client = llm if (llm is not None and r.conn_id == DEFAULT_ID) else r.client
 
     tag_names = [t["name"] for t in gl.tags(pid_)]
     prev = previous_release_tag(tag_names, tag, settings.release_tag_pattern)
@@ -270,7 +293,11 @@ def summarise_release(s: Session, gl: GitLab, llm: LLMClient, project: str | int
            if m.get("merge_commit_sha") in commit_ids or m.get("squash_commit_sha") in commit_ids or m.get("sha") in commit_ids]
 
     user, extra = build_release_prompt(path, tag, prev, compare, mrs, budget=settings.llm_max_input_chars - 6000)
-    summary = llm.complete_json(prompts.RELEASE_NOTES_SYSTEM, user, task="release_notes")
+    if client is not None:
+        summary = client.complete_json(prompts.RELEASE_NOTES_SYSTEM, user, task="release_notes")
+        summary["written_by"] = r.conn_id
+    else:  # nothing leaves Contrail: notes come from the merge request titles
+        summary = summary_without_ai(mrs, compare, extra, r.reason)
 
     # Belt and braces: the model may miss what the regexes saw, and a major bump is never "low".
     risk = (summary.get("risk") or "low").lower()

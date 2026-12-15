@@ -61,6 +61,8 @@ class Entry(Base):
     status: Mapped[str] = mapped_column(String(20), default="draft", index=True)  # draft | published | archived
     ai: Mapped[dict] = mapped_column(JSON, default=dict)               # drafted, model, fields, confirmed_by, ...
     embedding: Mapped[list | None] = mapped_column(JSON, nullable=True)
+    # Which AI connection and model made the embedding (vectors from different models can't be compared).
+    embedding_key: Mapped[str] = mapped_column(String(300), default="")
     latest_release: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     created_by: Mapped[str] = mapped_column(String(200), default="")
     created_at: Mapped[dt.datetime] = mapped_column(DateTime, default=utcnow)
@@ -144,7 +146,39 @@ class Tenant(Base):
     sso_groups: Mapped[list] = mapped_column(JSON, default=list)
     # Optional Teams channel for this tenant's restricted releases (never posted to the common channel).
     teams_webhook_url: Mapped[str] = mapped_column(String(1000), default="")
+    # SSO/AD groups whose members become this tenant's admins (they manage members).
+    admin_sso_groups: Mapped[list] = mapped_column(JSON, default=list)
+    # GitLab namespaces that hold this tenant's work, e.g. "programs/falcon". Projects under them use the
+    # tenant's AI and their cards start restricted to the tenant.
+    gitlab_groups: Mapped[list] = mapped_column(JSON, default=list)
+    # Preferred AI connection for this tenant's restricted content (it must also be cleared for it).
+    ai_connection: Mapped[str] = mapped_column(String(64), default="")
+    # Defined in the directory file (config-as-code): read-only in the UI and API.
+    managed: Mapped[bool] = mapped_column(Boolean, default=False)
     created_at: Mapped[dt.datetime] = mapped_column(DateTime, default=utcnow)
+
+
+class AIConnection(Base):
+    """An AI the org can use, and which restricted content it is cleared to process.
+    Secrets are never stored: `api_key_env` names an environment variable (AI_KEY_...)."""
+
+    __tablename__ = "ai_connections"
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    name: Mapped[str] = mapped_column(String(200))
+    # env = the AI configured by LLM_PROVIDER etc. (the "default" row); litellm | azure | fake | off
+    provider: Mapped[str] = mapped_column(String(20), default="litellm")
+    endpoint: Mapped[str] = mapped_column(String(500), default="")
+    model: Mapped[str] = mapped_column(String(200), default="")          # chat model / Azure deployment
+    embedding_model: Mapped[str] = mapped_column(String(200), default="")  # empty = keyword search only
+    api_version: Mapped[str] = mapped_column(String(40), default="")
+    api_key_env: Mapped[str] = mapped_column(String(80), default="")      # empty for Azure = Entra ID
+    cleared_for: Mapped[list] = mapped_column(JSON, default=list)          # tenant ids whose restricted data it may see
+    cleared_for_all: Mapped[bool] = mapped_column(Boolean, default=False)  # any restricted content
+    enabled: Mapped[bool] = mapped_column(Boolean, default=True)
+    notes: Mapped[str] = mapped_column(Text, default="")                   # e.g. "Approved for Falcon CUI, enclave B"
+    managed: Mapped[bool] = mapped_column(Boolean, default=False)
+    updated_at: Mapped[dt.datetime] = mapped_column(DateTime, default=utcnow, onupdate=utcnow)
 
 
 class TenantMember(Base):
@@ -256,6 +290,9 @@ def init_engine(url: str | None = None):
     return _engine
 
 
+JSON_LIST_COLUMNS = ("tenants", "admin_sso_groups", "gitlab_groups", "cleared_for")
+
+
 def _add_missing_columns(engine) -> None:
     """Tiny forward-only migration: add columns that newer versions introduced.
     (For bigger changes, switch to Alembic; this covers 'new nullable/defaulted column'.)"""
@@ -271,10 +308,15 @@ def _add_missing_columns(engine) -> None:
                 ddl_type = col.type.compile(dialect=engine.dialect)
                 default = ""
                 if isinstance(col.type, JSON):
-                    default = " DEFAULT '[]'" if col.name in ("tenants",) else ""
+                    default = " DEFAULT '[]'" if col.name in JSON_LIST_COLUMNS else ""
                 elif col.default is not None and isinstance(getattr(col.default, "arg", None), (str, int, bool)):
                     v = col.default.arg
-                    default = f" DEFAULT '{v}'" if isinstance(v, str) else f" DEFAULT {int(v)}"
+                    if isinstance(v, bool):
+                        default = " DEFAULT TRUE" if v else " DEFAULT FALSE"
+                    elif isinstance(v, str):
+                        default = f" DEFAULT '{v}'"
+                    else:
+                        default = f" DEFAULT {int(v)}"
                 con.execute(text(f'ALTER TABLE {table.name} ADD COLUMN {col.name} {ddl_type}{default}'))
 
 

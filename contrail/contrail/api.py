@@ -12,7 +12,8 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from . import ai, schemas
-from .catalog import (build_index, dependents_of, entry_dict, query_embedding, release_dict, usage_counts)
+from .catalog import (build_index, dependents_of, entry_dict, query_embedding, query_embeddings, release_dict,
+                      usage_counts)
 from .db import (ApiKey, AuditLog, Entry, Follow, Job, Release, Tenant, TenantMember, Usage, WebhookSubscription, audit,
                  get_session, utcnow)
 from .gitlab import GitLab, GitLabError
@@ -20,6 +21,7 @@ from .jobs import enqueue
 from .llm import LLMError, get_llm
 from .notify import EVENTS, emit_event
 from .search import SearchIndex
+from .airouting import route
 from .security import Principal, can_edit, can_view_entry, current, new_api_key, require
 from .services import ServiceError, create_entry, publish_entry, update_entry
 from .settings import get_settings
@@ -48,6 +50,10 @@ def _entry_out(s: Session, e: Entry, p: Principal, usage: dict | None = None) ->
     d = entry_dict(e, usage)
     d["can_edit"] = can_edit(p, e.owner_username, e.created_by)
     return d
+
+
+def _slim(d: dict[str, Any]) -> dict[str, Any]:
+    return {k: v for k, v in d.items() if k not in ("embedding", "embedding_key")}
 
 
 def _check_visibility(s: Session, p: Principal, visibility: str | None, tenants: list[str] | None,
@@ -153,7 +159,7 @@ def list_entries(
         index = SearchIndex([d for d in index.entries
                              if (not tenant or tenant in (d.get("tenants") or []))
                              and (not visibility or d.get("visibility", "common") == visibility)])
-    qe = query_embedding(q) if q.strip() else None
+    qe = query_embeddings(s, q, index) if q.strip() else None
     total, hits = index.search(q, query_embedding=qe, limit=10_000 if mine or "draft" in statuses else limit,
                                offset=0 if mine or "draft" in statuses else offset,
                                filters={"discipline": discipline, "type": type, "maturity": maturity, "topic": topic,
@@ -185,7 +191,9 @@ def create(body: schemas.EntryCreate, s: Session = Depends(get_session), p: Prin
 
 @router.get("/entries/{entry_id}", response_model=schemas.Entry, tags=["entries"])
 def get_entry(entry_id: str, s: Session = Depends(get_session), p: Principal = Depends(current)):
-    return _entry_out(s, _get_entry(s, entry_id, p), p)
+    from .airouting import route_entry
+    e = _get_entry(s, entry_id, p)
+    return {**_entry_out(s, e, p), "ai_route": route_entry(s, e).info()}
 
 
 @router.patch("/entries/{entry_id}", response_model=schemas.Entry, tags=["entries"])
@@ -280,9 +288,9 @@ def remove_usage(entry_id: str, project: str = "", s: Session = Depends(get_sess
              summary="Duplicate check: what already exists that's like this?")
 def similar(body: schemas.SimilarRequest, s: Session = Depends(get_session), p: Principal = Depends(current)):
     index = build_index(s, principal=p)
-    _, hits = index.search(body.text, query_embedding=query_embedding(body.text), limit=body.limit, min_score=0.12,
+    _, hits = index.search(body.text, query_embedding=query_embeddings(s, body.text, index), limit=body.limit, min_score=0.12,
                            exclude_ids={body.exclude_id} if body.exclude_id else None)
-    return [{"score": sc, "entry": {k: v for k, v in d.items() if k != "embedding"}} for sc, d in hits]
+    return [{"score": sc, "entry": _slim(d)} for sc, d in hits]
 
 
 # ================================================================== AI
@@ -290,9 +298,12 @@ def similar(body: schemas.SimilarRequest, s: Session = Depends(get_session), p: 
 @router.post("/ai/draft", response_model=schemas.DraftResponse, tags=["ai"],
              summary="Draft a catalog card from pasted text or a GitLab project")
 def ai_draft(body: schemas.DraftRequest, s: Session = Depends(get_session), p: Principal = Depends(require("ai"))):
-    llm = _llm()
+    from .airouting import route, tenants_for_project
+    _llm()  # 503 when AI is switched off entirely
     if not body.text and not body.gitlab_project:
         raise HTTPException(400, "Send text or gitlab_project")
+    if body.tenants:
+        _check_visibility(s, p, "restricted", body.tenants)
     source: dict[str, Any] = {}
     if body.gitlab_project:
         existing = s.scalars(select(Entry).where(Entry.gitlab_project == body.gitlab_project)).first()
@@ -308,50 +319,83 @@ def ai_draft(body: schemas.DraftRequest, s: Session = Depends(get_session), p: P
             material += f"\n## Notes from the person submitting\n{body.text}"
     else:
         material = body.text or ""
+    # Who the material belongs to decides which AI may read it: the caller's choice, else the project's
+    # GitLab group mapping (e.g. programs/falcon -> Program Falcon), else everyone.
+    tenants = sorted(set(body.tenants)) or tenants_for_project(s, source.get("gitlab_project", ""))
+    visibility = "restricted" if tenants else "common"
+    r = route(s, visibility, tenants)
+    if not r.ok:
+        raise HTTPException(409, f"{r.reason} Nothing was sent to any AI.")
     try:
-        draft = ai.draft_card(llm, get_taxonomy(), material, context=body.context or "")
+        draft = ai.draft_card(r.client, get_taxonomy(), material, context=body.context or "")
     except LLMError as exc:
         raise HTTPException(502, str(exc))
+    draft["visibility"], draft["tenants"] = visibility, tenants
+    draft.setdefault("ai", {})["connection"] = r.conn_id
     if source:
         draft["gitlab_project"] = source.get("gitlab_project")
         draft["gitlab_project_id"] = source.get("gitlab_project_id")
         draft["links"] = {"repo": source.get("web_url"), **(source.get("card_links") or {})}
-        if source.get("visibility") == "private":
+        if source.get("visibility") == "private" and visibility == "common":
             # A private repo's card starts restricted: to the caller's teams if they have any, else owner-only.
             draft["visibility"], draft["tenants"] = "restricted", sorted(p.tenants)
     probe = f"{draft['name']}. {draft['summary']} {draft['problem_solved']}"
-    _, hits = build_index(s, principal=p).search(probe, query_embedding=query_embedding(probe), limit=5, min_score=0.15)
-    similar_hits = [{"score": sc, "entry": {k: v for k, v in d.items() if k != "embedding"}} for sc, d in hits]
+    index = build_index(s, principal=p)
+    _, hits = index.search(probe, query_embedding=query_embeddings(s, probe, index), limit=5, min_score=0.15)
+    similar_hits = [{"score": sc, "entry": _slim(d)} for sc, d in hits]
     entry_id = None
     if body.save:
         e = _svc(create_entry, s, {**draft, "owner_username": p.username}, p.username)
         entry_id = e.id
-    return {"draft": draft, "similar": similar_hits, "entry_id": entry_id, "source": source}
+    return {"draft": draft, "similar": similar_hits, "entry_id": entry_id, "source": source, "ai": r.info()}
 
 
 @router.post("/ai/tags", tags=["ai"], summary="Suggest tags from the taxonomy for any text")
-def ai_tags(body: schemas.TextRequest, p: Principal = Depends(require("ai"))):
+def ai_tags(body: schemas.TextRequest, s: Session = Depends(get_session), p: Principal = Depends(require("ai"))):
+    from .airouting import route
+    _llm()
+    if body.tenants:
+        _check_visibility(s, p, "restricted", body.tenants)
+    r = route(s, "restricted" if body.tenants else "common", sorted(set(body.tenants)))
+    if not r.ok:
+        raise HTTPException(409, f"{r.reason} Nothing was sent to any AI.")
     try:
-        return ai.suggest_tags(_llm(), get_taxonomy(), body.text)
+        return ai.suggest_tags(r.client, get_taxonomy(), body.text)
     except LLMError as exc:
         raise HTTPException(502, str(exc))
 
 
 @router.post("/ai/ask", response_model=schemas.AskResponse, tags=["ai"], summary="'Has anyone built X?'")
 def ai_ask(body: schemas.AskRequest, s: Session = Depends(get_session), p: Principal = Depends(current)):
-    _, hits = build_index(s, principal=p).search(body.question, query_embedding=query_embedding(body.question), limit=body.limit, min_score=0.05)
-    candidates = [{k: v for k, v in d.items() if k != "embedding"} for _, d in hits]
-    llm = get_llm()
-    if llm is None or not candidates or not p.can("read"):
-        msg = "Here are the closest matches." if candidates else "Nothing in the catalog matches yet. Consider posting the need so others can chime in."
-        return {"answer": msg, "entries": candidates[:5], "ai": False}
+    from .airouting import cleared, pick, route
+    index = build_index(s, principal=p)
+    if body.tenant:
+        if body.tenant not in p.tenants and not p.is_admin:
+            raise HTTPException(403, "You can only ask within teams you belong to")
+        index = SearchIndex([d for d in index.entries if d.get("visibility") != "restricted" or body.tenant in (d.get("tenants") or [])])
+    _, hits = index.search(body.question, query_embedding=query_embeddings(s, body.question, index), limit=body.limit, min_score=0.05)
+    candidates = [_slim(d) for _, d in hits]
+    # Asking within a team uses that team's AI; otherwise the default one. Either way the AI only
+    # reads the matches it is cleared for; the rest are still listed, just not read.
+    r = route(s, "restricted", [body.tenant]) if body.tenant else route(s, "common")
+    conn = pick(s, "restricted", [body.tenant]) if body.tenant else pick(s, "common", [])
+    readable = [c for c in candidates if conn is not None and cleared(conn, c.get("visibility"), c.get("tenants"))]
+    unread = [c for c in candidates if c not in readable]
+    if not r.ok or not readable or not p.can("read"):
+        msg = ("Here are the closest matches." if candidates else
+               "Nothing in the catalog matches yet. Consider posting the need so others can chime in.")
+        if candidates and not r.ok:
+            msg += f" ({r.reason})"
+        return {"answer": msg, "entries": candidates[:5], "ai": False, "not_read": len(unread),
+                "ai_connection": r.name if r.ok else None}
     try:
-        res = ai.ask(llm, body.question, candidates)
+        res = ai.ask(r.client, body.question, readable)
     except LLMError:
-        return {"answer": "Here are the closest matches.", "entries": candidates[:5], "ai": False}
-    by_id = {c["id"]: c for c in candidates}
-    ordered = [by_id[i] for i in res["entry_ids"]] or candidates[:3]
-    return {"answer": res["answer"], "entries": ordered, "ai": True}
+        return {"answer": "Here are the closest matches.", "entries": candidates[:5], "ai": False, "not_read": len(unread)}
+    by_id = {c["id"]: c for c in readable}
+    ordered = [by_id[i] for i in res["entry_ids"]] or readable[:3]
+    return {"answer": res["answer"], "entries": ordered + unread[:3], "ai": True, "ai_connection": r.name,
+            "not_read": len(unread)}
 
 
 # ================================================================== releases
@@ -644,7 +688,7 @@ def import_group(body: schemas.GroupImport, s: Session = Depends(get_session), p
 
 @router.post("/admin/run/{task}", status_code=202, tags=["admin"], summary="Run a scheduled task now")
 def run_task(task: str, s: Session = Depends(get_session), p: Principal = Depends(admin_dep)):
-    allowed = {"digest", "scan_dependencies", "poll_tags", "stale_check"}
+    allowed = {"digest", "scan_dependencies", "poll_tags", "stale_check", "reembed"}
     if task not in allowed:
         raise HTTPException(400, f"task must be one of {sorted(allowed)}")
     job = enqueue(s, task, {}, dedupe_key=f"manual:{task}")
@@ -659,8 +703,14 @@ def _tenant_out(s: Session, t: Tenant, p: Principal, members: bool = False) -> d
     out = {"id": t.id, "name": t.name, "kind": t.kind, "description": t.description, "private_members": t.private_members,
            "is_member": t.id in p.tenants or mine is not None, "my_role": mine.role if mine else None, "can_manage": can_manage,
            "member_count": s.scalar(select(func.count()).select_from(TenantMember).where(TenantMember.tenant_id == t.id)) or 0}
+    r = route(s, "restricted", [t.id])
+    out["ai"] = {"name": r.name, "available": r.ok}
+    out["managed"] = bool(t.managed)
     if can_manage:
         out["sso_groups"] = t.sso_groups or []
+        out["admin_sso_groups"] = t.admin_sso_groups or []
+        out["gitlab_groups"] = t.gitlab_groups or []
+        out["ai_connection"] = t.ai_connection or ""
         out["teams_webhook_url"] = t.teams_webhook_url or ""
     if members:
         if t.private_members and not (can_manage or out["is_member"]):
@@ -694,13 +744,16 @@ def get_tenant(tenant_id: str, s: Session = Depends(get_session), p: Principal =
 @router.post("/tenants", status_code=201, tags=["tenants"])
 def create_tenant(body: schemas.TenantIn, s: Session = Depends(get_session), p: Principal = Depends(admin_dep)):
     from .catalog import ID_RE
+    _unlocked()
+    _check_ai_ref(s, body.ai_connection)
     if not ID_RE.match(body.id):
         raise HTTPException(400, "id must be 2-64 lowercase letters, digits and dashes")
     if s.get(Tenant, body.id):
         raise HTTPException(409, "That id is taken")
     t = Tenant(id=body.id, name=body.name, kind=body.kind, description=body.description or "",
                private_members=body.private_members, sso_groups=[g.lower() for g in body.sso_groups],
-               teams_webhook_url=body.teams_webhook_url or "")
+               teams_webhook_url=body.teams_webhook_url or "", admin_sso_groups=[g.lower() for g in body.admin_sso_groups],
+               gitlab_groups=[g.strip("/") for g in body.gitlab_groups if g.strip("/")], ai_connection=body.ai_connection or "")
     s.add(t)
     s.flush()
     audit(s, p.username, "tenant.created", t.id, kind=t.kind)
@@ -715,10 +768,18 @@ def update_tenant(tenant_id: str, body: schemas.TenantPatch, s: Session = Depend
     if not (p.is_admin or tenant_id in p.tenant_admin):
         raise HTTPException(403, "Only admins or this team's admins can change it")
     data = body.model_dump(exclude_unset=True)
-    if "sso_groups" in data and not p.is_admin:
-        raise HTTPException(403, "Only admins can map SSO groups")
+    if t.managed:
+        raise HTTPException(409, "This team is defined in the directory file. Change it there (a merge request to DevOps).")
+    _unlocked()
+    if set(data) & {"sso_groups", "admin_sso_groups", "gitlab_groups", "ai_connection"} and not p.is_admin:
+        raise HTTPException(403, "Only admins can map AD groups, GitLab groups and AI")
+    _check_ai_ref(s, data.get("ai_connection"))
     for k, v in data.items():
-        setattr(t, k, [g.lower() for g in v] if k == "sso_groups" else v)
+        if k in ("sso_groups", "admin_sso_groups"):
+            v = [g.lower() for g in v]
+        elif k == "gitlab_groups":
+            v = [g.strip("/") for g in v if g.strip("/")]
+        setattr(t, k, v)
     audit(s, p.username, "tenant.updated", t.id, fields=list(data))
     return _tenant_out(s, t, p, members=True)
 
@@ -749,3 +810,166 @@ def delete_member(tenant_id: str, username: str, s: Session = Depends(get_sessio
     if m:
         s.delete(m)
         audit(s, p.username, "tenant.member_removed", tenant_id, username=m.username)
+
+
+def _unlocked() -> None:
+    if get_settings().directory_locked:
+        raise HTTPException(409, "Teams and AI connections are managed in the directory file on this server "
+                                 "(CONTRAIL_DIRECTORY_LOCKED). Change them there.")
+
+
+def _check_ai_ref(s: Session, conn_id: str | None) -> None:
+    from .db import AIConnection
+    if conn_id and s.get(AIConnection, conn_id) is None:
+        raise HTTPException(400, f"No AI connection '{conn_id}'")
+
+
+# ================================================================== admin: AI connections
+
+def _conn_out(s: Session, c) -> dict[str, Any]:
+    from .airouting import key_status
+    names = {t.id: t.name for t in s.scalars(select(Tenant)).all()}
+    st = get_settings()
+    out = {"id": c.id, "name": c.name, "provider": c.provider, "endpoint": c.endpoint, "model": c.model,
+           "embedding_model": c.embedding_model, "api_version": c.api_version, "api_key_env": c.api_key_env,
+           "key": key_status(c), "cleared_for": [{"id": t, "name": names.get(t, t)} for t in (c.cleared_for or [])],
+           "cleared_for_all": c.cleared_for_all, "enabled": c.enabled, "notes": c.notes, "managed": bool(c.managed),
+           "is_default": c.id == "default",
+           "used_by": [t.id for t in s.scalars(select(Tenant).where(Tenant.ai_connection == c.id)).all()]}
+    if c.provider == "env":  # show what the server settings say, without secrets
+        out.update(provider_detail=st.llm_provider, model=st.chat_model if st.ai_enabled else "", embedding_model=st.embed_model or "",
+                   endpoint=st.litellm_base_url if st.llm_provider == "litellm" else (st.azure_endpoint or "") if st.llm_provider == "azure" else "")
+    return out
+
+
+@router.get("/admin/ai-connections", tags=["admin"], summary="AIs and what each is cleared to read")
+def list_connections(s: Session = Depends(get_session), p: Principal = Depends(admin_dep)):
+    from .airouting import connections
+    return [_conn_out(s, c) for c in connections(s)]
+
+
+def _conn_validate(s: Session, data: dict[str, Any], is_default: bool) -> None:
+    from .airouting import validate_connection
+    try:
+        validate_connection(data, is_default=is_default)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc))
+    unknown = set(data.get("cleared_for") or []) - {t.id for t in s.scalars(select(Tenant)).all()}
+    if unknown:
+        raise HTTPException(400, f"Unknown teams/programs: {', '.join(sorted(unknown))}")
+
+
+@router.post("/admin/ai-connections", status_code=201, tags=["admin"])
+def create_connection(body: schemas.AIConnectionIn, s: Session = Depends(get_session), p: Principal = Depends(admin_dep)):
+    from .db import AIConnection
+    _unlocked()
+    data = body.model_dump()
+    if data["id"] == "default" or s.get(AIConnection, data["id"]):
+        raise HTTPException(409, "That id is taken")
+    _conn_validate(s, data, False)
+    c = AIConnection(**data)
+    s.add(c)
+    s.flush()
+    audit(s, p.username, "ai_connection.created", c.id, provider=c.provider, cleared_for=c.cleared_for)
+    _queue_reembed(s)
+    return _conn_out(s, c)
+
+
+@router.patch("/admin/ai-connections/{conn_id}", tags=["admin"])
+def update_connection(conn_id: str, body: schemas.AIConnectionPatch, s: Session = Depends(get_session),
+                      p: Principal = Depends(admin_dep)):
+    from .airouting import ensure_default
+    from .db import AIConnection
+    _unlocked()
+    c = ensure_default(s) if conn_id == "default" else s.get(AIConnection, conn_id)
+    if c is None:
+        raise HTTPException(404, "No such AI connection")
+    if c.managed:
+        raise HTTPException(409, "This AI is defined in the directory file. Change it there.")
+    data = body.model_dump(exclude_unset=True)
+    if c.id == "default" and set(data) - {"cleared_for", "cleared_for_all", "notes", "enabled"}:
+        raise HTTPException(400, "The default AI comes from the server settings; only what it's cleared for can change here")
+    merged = {**{k: getattr(c, k) for k in ("provider", "endpoint", "model", "api_key_env", "cleared_for")}, "id": c.id, **data}
+    _conn_validate(s, merged, c.id == "default")
+    for k, v in data.items():
+        setattr(c, k, v)
+    s.flush()
+    audit(s, p.username, "ai_connection.updated", c.id, fields=sorted(data))
+    _queue_reembed(s)
+    return _conn_out(s, c)
+
+
+@router.delete("/admin/ai-connections/{conn_id}", status_code=204, tags=["admin"])
+def delete_connection(conn_id: str, s: Session = Depends(get_session), p: Principal = Depends(admin_dep)):
+    from .db import AIConnection
+    _unlocked()
+    c = s.get(AIConnection, conn_id)
+    if c is None or conn_id == "default":
+        raise HTTPException(404 if c is None else 400, "No such AI connection" if c is None else "The default AI can't be deleted")
+    if c.managed:
+        raise HTTPException(409, "This AI is defined in the directory file. Remove it there.")
+    for t in s.scalars(select(Tenant).where(Tenant.ai_connection == conn_id)).all():
+        t.ai_connection = ""
+    s.delete(c)
+    audit(s, p.username, "ai_connection.deleted", conn_id)
+    _queue_reembed(s)
+
+
+@router.post("/admin/ai-connections/{conn_id}/test", tags=["admin"], summary="Send a harmless test prompt")
+def test_connection(conn_id: str, s: Session = Depends(get_session), p: Principal = Depends(admin_dep)):
+    from .airouting import client_for, ensure_default
+    from .db import AIConnection
+    c = ensure_default(s) if conn_id == "default" else s.get(AIConnection, conn_id)
+    if c is None:
+        raise HTTPException(404, "No such AI connection")
+    client = client_for(c)
+    if client is None:
+        return {"ok": False, "detail": "Switched off or misconfigured (check the server log)"}
+    out: dict[str, Any] = {"ok": True}
+    try:
+        client.complete_json('Reply with the JSON object {"ok": true}.', "ping", task="connection_test")
+    except Exception as exc:  # noqa: BLE001 - shown to the admin
+        return {"ok": False, "detail": f"Chat failed: {str(exc)[:300]}"}
+    try:
+        vec = client.embed(["ping"])
+        out["embeddings"] = bool(vec)
+    except Exception as exc:  # noqa: BLE001
+        out["embeddings"] = False
+        out["detail"] = f"Chat works; embeddings failed: {str(exc)[:200]}"
+    return out
+
+
+def _queue_reembed(s: Session) -> None:
+    enqueue(s, "reembed", {}, dedupe_key="reembed")
+
+
+# ================================================================== admin: directory (config-as-code)
+
+@router.get("/admin/overview", tags=["admin"], summary="Who is an admin, and how the directory is managed")
+def admin_overview(s: Session = Depends(get_session), p: Principal = Depends(admin_dep)):
+    from .directory import last_sync
+    st = get_settings()
+    return {"admins": st.admins, "admin_groups": st.admin_groups, "restricted_requires_sso": st.restricted_requires_sso,
+            "groups_header": st.trusted_groups_header,
+            "directory": {"file": st.directory_file or None, "locked": st.directory_locked, "last_sync": last_sync(s)}}
+
+
+@router.post("/admin/directory/reload", tags=["admin"], summary="Re-apply the directory file now")
+def reload_directory(s: Session = Depends(get_session), p: Principal = Depends(admin_dep)):
+    from .directory import sync_from_file
+    if not get_settings().directory_file:
+        raise HTTPException(400, "No directory file is configured (CONTRAIL_DIRECTORY_FILE)")
+    report = sync_from_file(s, actor=p.username)
+    if report.get("error"):
+        raise HTTPException(400, report["error"])
+    _queue_reembed(s)
+    return report
+
+
+@router.get("/admin/directory/export", tags=["admin"], summary="Current setup as a directory.yaml")
+def export_directory(s: Session = Depends(get_session), p: Principal = Depends(admin_dep)):
+    from fastapi.responses import PlainTextResponse
+
+    from .directory import export
+    return PlainTextResponse(export(s), media_type="text/yaml",
+                             headers={"Content-Disposition": 'attachment; filename="directory.yaml"'})

@@ -137,10 +137,13 @@ def resolve_principal(request: Request, s: Session) -> Principal:
     proxied = request.headers.get(settings.trusted_user_header)
     if proxied and _trusted(request.client.host if request.client else None):
         user = normalise_user(proxied)
-        scopes = base | ({"admin"} if user in settings.admins else set())
         raw_groups = request.headers.get(settings.trusted_groups_header)
+        groups = [g.strip().lower() for g in re.split(r"[,;]", raw_groups or "") if g.strip()]
+        # Admins: named people (CONTRAIL_ADMINS) or anyone in an admin AD group (CONTRAIL_ADMIN_GROUPS).
+        is_admin = user in settings.admins or bool(set(groups) & set(settings.admin_groups))
+        scopes = base | ({"admin"} if is_admin else set())
         if raw_groups is not None:  # only a proxy that sends groups can add or remove SSO memberships
-            sync_sso_memberships(s, user, [g.strip().lower() for g in re.split(r"[,;]", raw_groups) if g.strip()])
+            sync_sso_memberships(s, user, groups)
         mem = _db_tenants(s, user)
         return Principal(username=user, source="proxy", scopes=scopes, tenants=set(mem),
                          tenant_admin={t for t, r in mem.items() if r == "admin"})
@@ -165,15 +168,20 @@ def _db_tenants(s: Session, username: str) -> dict[str, str]:
 def sync_sso_memberships(s: Session, username: str, groups: list[str]) -> None:
     """Keep sso-sourced memberships equal to what the SSO groups say right now. Manual ones are untouched.
     Stored so digests and alerts (which run offline) respect the same access."""
-    want = set()
+    want: dict[str, str] = {}
     if groups:
         gs = set(groups)
         for t in s.scalars(select(Tenant)).all():
-            if gs & {g.lower() for g in (t.sso_groups or [])}:
-                want.add(t.id)
+            if gs & {g.lower() for g in (t.admin_sso_groups or [])}:
+                want[t.id] = "admin"  # team admins come from the team's admin AD groups
+            elif gs & {g.lower() for g in (t.sso_groups or [])}:
+                want[t.id] = "member"
     have = {m.tenant_id: m for m in s.scalars(select(TenantMember).where(TenantMember.username == username)).all()}
-    for tid in want - set(have):
-        s.add(TenantMember(tenant_id=tid, username=username, role="member", source="sso"))
+    for tid, role in want.items():
+        if tid not in have:
+            s.add(TenantMember(tenant_id=tid, username=username, role=role, source="sso"))
+        elif have[tid].source == "sso" and have[tid].role != role:
+            have[tid].role = role
     for tid, m in have.items():
         if m.source == "sso" and tid not in want:
             s.delete(m)
